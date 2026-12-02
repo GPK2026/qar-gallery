@@ -1306,6 +1306,14 @@ const DEMO_USERS = {
   "u3":{id:"u3",name:"Anna Fischer",email:"anna@pcn.de",role:"member",memberNr:"PCN-0561"},
 };
 
+// ── Verkaufsbörse: Gesuche ("Ich suche") ──
+const WANTED_CATEGORY_LABELS = {auto:"🚗 Fahrzeug", felgen_reifen:"⚙️ Felgen/Reifen", teile:"🔩 Teile", sonstiges:"📦 Sonstiges"};
+const WANTED_FORM_EMPTY = {category:"teile", description:"", budget:"", vehicleId:""};
+const DEMO_WANTED = [
+  {id:"demo_w1",userId:"u2",userName:"Thomas Weber",category:"felgen_reifen",description:"Suche Fuchsfelgen 7J/8J x 16 für 911 G-Modell, gerne mit Gutachten.",budget:2500,vehicleId:null,createdAt:"2026-11-20T10:00:00Z"},
+  {id:"demo_w2",userId:"u3",userName:"Anna Fischer",category:"auto",description:"Suche 964 Carrera 2 oder 4, Handschalter, scheckheftgepflegt, gerne aus Clubhand.",budget:85000,vehicleId:null,createdAt:"2026-11-18T09:00:00Z"},
+];
+
 const DEMO_VEHICLES = {
   // ── Max: Porsche 911 Carrera 4S, GT-Silbermetallic ──────────────────────────
   // Alle Bilder zeigen denselben silbernen 911 aus verschiedenen Perspektiven
@@ -2098,7 +2106,7 @@ function ChatScreen({thread, me, allUsers, vehicles, onBack, onSend, onMarkRead,
               {isClubChannel
                 ? `${threadParticipants.filter(p=>p!==ADMIN_UUID).length} Mitglieder`
                 : isAdminThread ? "Offizielle Mitteilung"
-                : v?`Re: ${v.hersteller} ${v.modell}`:"Direktnachricht"}
+                : v?`Re: ${v.hersteller} ${v.modell}`:(thread.vehicleName?`Re: ${thread.vehicleName}`:"Direktnachricht")}
             </div>
           </div>
           {!isClubChannel&&v&&(
@@ -2851,6 +2859,10 @@ function PCNInner() {
   const [listings, setListings]   = useState({});
   const [showAddListing, setShowAddListing] = useState(null); // vehicleId, oder {vehicleId, editId} beim Bearbeiten
   const [listingForm, setListingForm] = useState({category:"auto", description:"", price:"", images:[], linkedVehicleId:""});
+  // Gesuche "Ich suche": [{id,userId,userName,category,description,budget,vehicleId,...}]
+  const [wantedAds, setWantedAds] = useState([]);
+  const [showWantedForm, setShowWantedForm] = useState(null); // null | {editId?}
+  const [wantedForm, setWantedForm] = useState(WANTED_FORM_EMPTY);
   const [reminders, setReminders] = useState([]);
   const [participants, setParticipants] = useState({});
   const [events, setEvents]       = useState({});
@@ -3848,6 +3860,11 @@ function PCNInner() {
         allListings.forEach(l=>{ (listMap[l.vehicleId]=listMap[l.vehicleId]||[]).push(l); });
         setListings(listMap);
       }
+    }
+    // Gesuche ("Ich suche") — nur über die Server-Funktion lesbar
+    if(DB.wanted?.list){
+      const {data:wAds} = await DB.wanted.list().catch(()=>({data:null}));
+      if(Array.isArray(wAds)) setWantedAds(wAds);
     }
     setReminders(remRes.data||[]);
     // Merge saved events with demo events
@@ -5701,6 +5718,176 @@ Regeln:
     }
     toast_("Angebot entfernt");
   };
+
+  // ── Gesuche ("Ich suche") ──
+  const openWantedForm = (opts={}) => {
+    if(!me || me.role==="guest"){ toast_("Bitte als Mitglied anmelden","err"); return; }
+    if(opts.ad){
+      const a=opts.ad;
+      setWantedForm({category:a.category||"sonstiges",description:a.description||"",
+        budget:a.budget!=null?String(a.budget):"",vehicleId:a.vehicleId||""});
+      setShowWantedForm({editId:a.id});
+    } else {
+      setWantedForm({...WANTED_FORM_EMPTY, category:opts.category||WANTED_FORM_EMPTY.category, vehicleId:opts.vehicleId||""});
+      setShowWantedForm({});
+    }
+  };
+
+  const saveWanted = async () => {
+    const editId = showWantedForm?.editId||null;
+    const description = (wantedForm.description||"").trim();
+    if(!description){ toast_("Bitte beschreiben, was du suchst","err"); return; }
+    const budget = wantedForm.budget!==""&&wantedForm.budget!=null ? Number(wantedForm.budget) : null;
+    if(budget!=null && (!isFinite(budget)||budget<0)){ toast_("Budget prüfen","err"); return; }
+    const ad = {category:wantedForm.category, description, budget, vehicleId:wantedForm.vehicleId||null};
+    if(isDemo){
+      setWantedAds(prev0=>{
+        const prev = prev0.length ? prev0 : DEMO_WANTED;
+        return editId
+          ? prev.map(a=>a.id===editId?{...a,...ad}:a)
+          : [{id:"demo_"+Date.now(),userId:me.id,userName:me.name,createdAt:new Date().toISOString(),...ad},...prev];
+      });
+      setShowWantedForm(null); setWantedForm(WANTED_FORM_EMPTY);
+      toast_("Gesuch gespeichert (Demo — nicht dauerhaft)");
+      return;
+    }
+    const {data,error} = await window.PCN_DB.wanted.save(editId?{...ad,id:editId}:ad);
+    if(error||!data){ toast_(error||"Fehler beim Speichern","err"); return; }
+    setWantedAds(prev=> editId ? prev.map(a=>a.id===editId?data:a) : [data,...prev]);
+    setShowWantedForm(null); setWantedForm(WANTED_FORM_EMPTY);
+    toast_(editId?"Gesuch aktualisiert ✓":"Gesuch veröffentlicht ✓");
+  };
+
+  const removeWanted = async (ad) => {
+    if(!window.confirm("Gesuch wirklich löschen?")) return;
+    if(!isDemo){
+      const {error} = await window.PCN_DB.wanted.remove(ad.id);
+      if(error){ toast_(error,"err"); return; }
+    }
+    setWantedAds(prev=>(prev.length||!isDemo?prev:DEMO_WANTED).filter(a=>a.id!==ad.id));
+    toast_("Gesuch gelöscht");
+  };
+
+  // Antwort auf ein Gesuch: eigener Chat mit dem Suchenden (ohne Fahrzeugbezug)
+  const contactWanted = async (ad) => {
+    if(!me || me.role==="guest"){ toast_("Bitte als Mitglied anmelden","err"); return; }
+    if(ad.userId===me.id){ toast_("Das ist dein eigenes Gesuch","err"); return; }
+    if(isDemo){ toast_("Im Demo-Modus nicht verfügbar — echtes Konto nötig","err"); return; }
+    const DB=window.PCN_DB;
+    const title = "Gesuch: "+(ad.description||"").slice(0,40)+((ad.description||"").length>40?"…":"");
+    if(!allUsers[ad.userId]) setAllUsers(prev=>({...prev,[ad.userId]:{id:ad.userId,name:ad.userName||"PCN-Mitglied",role:"member"}}));
+    const {data:myThreadsLive} = await DB.threads.list(me.id).catch(()=>({data:[]}));
+    const all = [...(myThreadsLive||[]), ...Object.values(threads)];
+    const existing = all.find(t=>(t.vehicleName||t.vehicle_name)===title && (t.participants||[]).includes(ad.userId) && (t.participants||[]).includes(me.id));
+    if(existing){
+      setThreads(prev=>({...prev,[existing.id]:{...existing, vehicleName:existing.vehicleName||existing.vehicle_name}}));
+      setActiveThread(existing.id); setScreen("chat");
+      return;
+    }
+    const {data:t,error}=await DB.threads.create([me.id,ad.userId],null,title);
+    if(error||!t){ toast_("Fehler: "+(error||"Chat konnte nicht angelegt werden"),"err"); return; }
+    const sysText = `Antwort auf das Gesuch: ${WANTED_CATEGORY_LABELS[ad.category]||""} – ${ad.description}`;
+    await DB.threads.send(t.id,"system",sysText);
+    setThreads(prev=>({...prev,[t.id]:{...t, vehicleName:title, messages:[{id:uid(),from:"system",text:sysText,ts:fmtTime(),isSystem:true,read:true}]}}));
+    setTab("messages"); setActiveThread(t.id); setScreen("chat");
+    toast_("Chat mit dem Suchenden gestartet 💬");
+  };
+
+  const visibleWantedAds = () => (wantedAds.length||!isDemo) ? wantedAds : DEMO_WANTED;
+
+  // Passende Angebote anderer Mitglieder in der Verkaufsbörse
+  const matchingOffersFor = (ad) => Object.values(listings).flat()
+    .filter(l=>l.category===ad.category && (vehicles[l.vehicleId]?.userId||null)!==ad.userId).length;
+
+  const renderWantedCard = (ad, opts={}) => {
+    const own = ad.userId===me?.id;
+    const matches = opts.hideMatches ? 0 : matchingOffersFor(ad);
+    const forV = ad.vehicleId ? vehicles[ad.vehicleId] : null;
+    return (
+      <div key={ad.id} style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px",marginBottom:8}}>
+        <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+              <span style={{fontWeight:700,fontSize:14,color:C.white}}>🔎 {WANTED_CATEGORY_LABELS[ad.category]||ad.category}</span>
+              {ad.budget!=null&&<span style={{fontSize:15,fontWeight:800,color:C.gold}}>bis {Number(ad.budget).toLocaleString("de-DE")} €</span>}
+            </div>
+            <div style={{fontSize:14,color:"#bbb",lineHeight:1.5,marginTop:4,whiteSpace:"pre-wrap"}}>{ad.description}</div>
+            <div style={{fontSize:12,color:C.muted,marginTop:6}}>
+              {own?"Dein Gesuch":(ad.userName||"PCN-Mitglied")}
+              {forV?` · für ${forV.hersteller||""} ${forV.modell||""}`:""}
+              {ad.createdAt?` · ${new Date(ad.createdAt).toLocaleDateString("de-DE")}`:""}
+            </div>
+            {matches>0&&own&&(
+              <button onClick={()=>{setTab("community");setScreen("app");setCommunityFilter("zumverkauf");}}
+                style={{background:"none",border:"none",color:C.green,fontSize:13,fontWeight:700,cursor:"pointer",padding:0,marginTop:6}}>
+                💡 {matches} passende{matches===1?"s":""} Angebot{matches===1?"":"e"} in der Börse →
+              </button>
+            )}
+          </div>
+          {own
+            ? <div style={{display:"flex",gap:6,flexShrink:0}}>
+                <button onClick={()=>openWantedForm({ad})}
+                  style={{background:"none",border:`1px solid ${C.border}`,borderRadius:6,padding:"4px 8px",color:C.muted,fontSize:13,cursor:"pointer"}}>✏️</button>
+                <button onClick={()=>removeWanted(ad)}
+                  style={{background:"none",border:`1px solid ${C.border}`,borderRadius:6,padding:"4px 8px",color:C.red,fontSize:13,cursor:"pointer"}}>🗑</button>
+              </div>
+            : <button className="btn" onClick={()=>contactWanted(ad)}
+                style={{flexShrink:0,padding:"8px 12px",fontSize:13}}>💬 Anbieten</button>}
+        </div>
+      </div>
+    );
+  };
+
+  const renderWantedSheet = () => showWantedForm && (
+    <div className="overlay" onClick={e=>{if(e.target===e.currentTarget)setShowWantedForm(null);}}>
+      <div className="sheet">
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6}}>
+          <div style={{fontFamily:"'Inter',sans-serif",fontSize:22,fontWeight:800,color:C.white}}>
+            {showWantedForm.editId?"Gesuch bearbeiten":"🔎 Ich suche"}
+          </div>
+          <button onClick={()=>setShowWantedForm(null)}
+            style={{background:"none",border:"none",color:"#666",fontSize:20,cursor:"pointer",padding:"0 2px",lineHeight:1,flexShrink:0}}>✕</button>
+        </div>
+        <div style={{fontSize:13,color:C.muted,marginBottom:16,lineHeight:1.5}}>
+          Dein Gesuch sehen alle angemeldeten Mitglieder. Wer etwas Passendes hat, schreibt dir direkt im Chat.
+        </div>
+        <div style={{fontSize:15,fontWeight:700,color:C.muted,marginBottom:8,letterSpacing:.2}}>Kategorie</div>
+        <div style={{display:"flex",gap:6,marginBottom:14,flexWrap:"wrap"}}>
+          {Object.entries(WANTED_CATEGORY_LABELS).map(([key,label])=>(
+            <button key={key} onClick={()=>setWantedForm(p=>({...p,category:key}))}
+              style={{padding:"8px 14px",borderRadius:8,border:`1.5px solid ${wantedForm.category===key?C.blue:C.border}`,
+                background:wantedForm.category===key?`${C.blue}22`:"transparent",
+                color:wantedForm.category===key?C.blue:C.muted,fontSize:14,fontWeight:700,
+                cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div style={{fontSize:15,fontWeight:700,color:C.muted,marginBottom:8,letterSpacing:.2}}>Was suchst du?</div>
+        <textarea className="inp" rows={3} style={{marginBottom:14,resize:"vertical"}}
+          placeholder={wantedForm.category==="auto"?"Modell, Baujahr, Ausstattung, Zustand …":"Teil, Größe/Teilenummer, Zustand …"}
+          value={wantedForm.description} onChange={e=>setWantedForm(p=>({...p,description:e.target.value}))}/>
+        <div style={{fontSize:15,fontWeight:700,color:C.muted,marginBottom:8,letterSpacing:.2}}>Budget (optional)</div>
+        <input className="inp" type="number" inputMode="decimal" placeholder="bis € — leer lassen für offen" style={{marginBottom:14}}
+          value={wantedForm.budget} onChange={e=>setWantedForm(p=>({...p,budget:e.target.value}))}/>
+        {wantedForm.category!=="auto"&&myVehicles.length>0&&(
+          <>
+            <div style={{fontSize:15,fontWeight:700,color:C.muted,marginBottom:8,letterSpacing:.2}}>Für welches Fahrzeug? (optional)</div>
+            <select className="inp" style={{marginBottom:16}} value={wantedForm.vehicleId||""}
+              onChange={e=>setWantedForm(p=>({...p,vehicleId:e.target.value}))}>
+              <option value="">— kein bestimmtes —</option>
+              {myVehicles.map(mv=>(
+                <option key={mv.id} value={mv.id}>{mv.hersteller} {mv.modell} {mv.baujahr?`(${mv.baujahr})`:""}</option>
+              ))}
+            </select>
+          </>
+        )}
+        <button className="btn" style={{width:"100%"}} onClick={saveWanted}>
+          {showWantedForm.editId?"Speichern ✓":"Gesuch veröffentlichen ✓"}
+        </button>
+      </div>
+    </div>
+  );
 
   // ── Eigentumsübertragung ──
   const startTransferAsBuyer = async (vehicleId) => {
@@ -8316,6 +8503,18 @@ Regeln:
                         </div>
                       ))
                     }
+                    {isOwn&&(()=>{
+                      const vWanted = visibleWantedAds().filter(a=>a.userId===me?.id&&a.vehicleId===v.id);
+                      return (
+                        <div style={{marginTop:12}}>
+                          {vWanted.map(a=>renderWantedCard(a))}
+                          <button onClick={()=>openWantedForm({vehicleId:v.id})}
+                            style={{width:"100%",background:"none",border:`1.5px dashed ${C.border}`,borderRadius:10,padding:"10px",color:C.gold,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+                            🔎 Ich suche etwas für dieses Fahrzeug
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )
               },
@@ -10194,6 +10393,8 @@ Regeln:
             </div>
           )}
 
+          {renderWantedSheet()}
+
           {/* ── Dokumenten-Scanner: Historie digitalisieren (Wartung/Reparatur/
                Rechnung/Versicherung) — muss INNERHALB des vehicle-Screen-Blocks
                liegen, sonst ist er nicht erreichbar solange man in der
@@ -11856,6 +12057,27 @@ Regeln:
               Community
             </div>
             <div style={{fontSize:14,color:C.muted,marginBottom:12}}>Fahrzeuge die dich begeistern</div>
+
+            {/* ── Gesuche "Ich suche" ── */}
+            {me&&me.role!=="guest"&&(()=>{
+              const ads = visibleWantedAds();
+              return (
+                <div style={{marginBottom:28}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+                    <div style={{fontSize:12,color:C.muted,fontWeight:700,letterSpacing:.2,textTransform:"uppercase"}}>
+                      🔎 Gesuche{ads.length?` · ${ads.length}`:""}
+                    </div>
+                    <button onClick={()=>openWantedForm()}
+                      style={{background:"none",border:"none",color:C.gold,fontSize:14,fontWeight:700,cursor:"pointer"}}>+ Ich suche</button>
+                  </div>
+                  {ads.length===0
+                    ? <div style={{background:C.card,border:`1.5px dashed ${C.border}`,borderRadius:12,padding:"16px",textAlign:"center",color:C.muted,fontSize:14}}>
+                        Noch keine Gesuche — suchst du ein Fahrzeug, Felgen oder Teile? Die Community hilft.
+                      </div>
+                    : ads.map(a=>renderWantedCard(a))}
+                </div>
+              );
+            })()}
 
             {/* ── Suchmatrix / Alle Fahrzeuge ── */}
             <div style={{marginBottom:32}}>
@@ -13812,6 +14034,7 @@ Regeln:
         </div>
       )}
 
+      {renderWantedSheet()}
       {renderTabBar()}
     </div>
   );

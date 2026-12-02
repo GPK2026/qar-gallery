@@ -47,6 +47,11 @@
 //   logAdd           { st, vehicleId, entry }                  → { entry }
 //   (Service-Logbuch: Eigentümer liest/schreibt alles; Werkstatt mit aktivem
 //    Zugang darf eintragen und sieht nur ihre eigenen Einträge)
+//   wantedList       { st }                                    → { ads }
+//   wantedSave       { st, ad:{id?,category,description,budget,vehicleId} } → { ad }
+//   wantedDelete     { st, adId }                              → { ok }
+//   (Gesuche "Ich suche" der Verkaufsbörse — alle angemeldeten Mitglieder lesen,
+//    nur der Ersteller ändert/löscht; Tabelle für anon gesperrt)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -84,6 +89,7 @@ const LIMITS: Record<string, number> = {
   briefingCreate: 30, briefingList: 120, briefingRevoke: 30, briefingGet: 120,
   docList: 240, docUpload: 60, docMarkAnalyzed: 120, docDelete: 60,
   logList: 600, logAdd: 120,
+  wantedList: 600, wantedSave: 60, wantedDelete: 60,
 };
 
 function cors(origin: string | null) {
@@ -613,6 +619,67 @@ Deno.serve(async (req: Request) => {
       }).select("id").single();
       if (error) throw new Error(error.message);
       return json({ id: ins.id, expiresAt });
+    }
+
+    // ── Gesuche ("Ich suche") der Verkaufsbörse ───────────────────────────
+    // Lesen: alle angemeldeten Konten. Schreiben/Löschen: nur der Ersteller.
+    if (action === "wantedList" || action === "wantedSave" || action === "wantedDelete") {
+      const WANTED_CATS = ["auto", "felgen_reifen", "teile", "sonstiges"];
+      const mapAd = (r: any, names: Record<string, string>) => ({
+        id: r.id, userId: r.user_id, userName: names[r.user_id] || "PCN-Mitglied",
+        category: r.category, description: r.description,
+        budget: r.budget != null ? Number(r.budget) : null, vehicleId: r.vehicle_id || null,
+        createdAt: r.created_at, updatedAt: r.updated_at,
+      });
+      const namesFor = async (ids: string[]) => {
+        const uniq = [...new Set(ids)].filter(isUuid);
+        if (!uniq.length) return {} as Record<string, string>;
+        const { data } = await db.from("users").select("id,name,workshop_name").in("id", uniq);
+        const m: Record<string, string> = {};
+        (data || []).forEach((u: any) => { m[u.id] = u.workshop_name || u.name || "PCN-Mitglied"; });
+        return m;
+      };
+      if (action === "wantedList") {
+        const { data, error } = await db.from("wanted_ads").select("*").order("created_at", { ascending: false }).limit(200);
+        if (error) throw new Error(error.message);
+        const names = await namesFor((data || []).map((r: any) => r.user_id));
+        return json({ ads: (data || []).map((r: any) => mapAd(r, names)) });
+      }
+      if (action === "wantedDelete") {
+        if (!isUuid(b.adId)) return json({ error: "Gesuch fehlt" }, 400);
+        const { data: ad } = await db.from("wanted_ads").select("user_id").eq("id", b.adId).maybeSingle();
+        if (!ad) return json({ error: "Gesuch nicht gefunden" }, 404);
+        if (ad.user_id !== userId) return json({ error: "Nur der Ersteller kann das Gesuch löschen" }, 403);
+        const { error } = await db.from("wanted_ads").delete().eq("id", b.adId);
+        if (error) throw new Error(error.message);
+        return json({ ok: true });
+      }
+      const a = (b.ad && typeof b.ad === "object") ? b.ad : {};
+      const description = str(a.description, 1000);
+      if (!description) return json({ error: "Bitte beschreiben, was du suchst" }, 400);
+      const category = WANTED_CATS.includes(a.category) ? a.category : "sonstiges";
+      const budgetNum = a.budget === null || a.budget === undefined || a.budget === "" ? null : Number(a.budget);
+      const budget = budgetNum != null && isFinite(budgetNum) && budgetNum >= 0 && budgetNum < 1e8 ? budgetNum : null;
+      let vehicleId = str(a.vehicleId, 100);
+      if (vehicleId && (await vehicleOwner(vehicleId)) !== userId) vehicleId = null;
+      const row = { category, description, budget, vehicle_id: vehicleId, updated_at: new Date().toISOString() };
+      let saved: any;
+      if (a.id) {
+        if (!isUuid(a.id)) return json({ error: "Gesuch fehlt" }, 400);
+        const { data: ad } = await db.from("wanted_ads").select("user_id").eq("id", a.id).maybeSingle();
+        if (!ad) return json({ error: "Gesuch nicht gefunden" }, 404);
+        if (ad.user_id !== userId) return json({ error: "Nur der Ersteller kann das Gesuch ändern" }, 403);
+        const { data, error } = await db.from("wanted_ads").update(row).eq("id", a.id).select("*").single();
+        if (error) throw new Error(error.message);
+        saved = data;
+      } else {
+        const { count } = await db.from("wanted_ads").select("id", { count: "exact", head: true }).eq("user_id", userId);
+        if ((count || 0) >= 20) return json({ error: "Maximal 20 Gesuche gleichzeitig" }, 400);
+        const { data, error } = await db.from("wanted_ads").insert({ ...row, user_id: userId }).select("*").single();
+        if (error) throw new Error(error.message);
+        saved = data;
+      }
+      return json({ ad: mapAd(saved, await namesFor([userId])) });
     }
 
     if (action === "briefingRevoke") {

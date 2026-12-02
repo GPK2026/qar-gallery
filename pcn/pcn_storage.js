@@ -1001,6 +1001,23 @@ const PCN_STORAGE = (() => {
       if(res.error) return { error: res.error };
       return { data: true };
     },
+    // ── Gesuche "Ich suche" (Verkaufsbörse) — nur über die Server-Funktion ──
+    async listWantedAds() {
+      if(!sessionToken()) return { data: [] };
+      const res = await secureApi("wantedList", { st: sessionToken() });
+      if(res.error) return { error: res.error };
+      return { data: res.data.ads||[] };
+    },
+    async saveWantedAd(ad) {
+      const res = await secureApi("wantedSave", { st: sessionToken(), ad });
+      if(res.error) return { error: res.error };
+      return { data: res.data.ad };
+    },
+    async deleteWantedAd(adId) {
+      const res = await secureApi("wantedDelete", { st: sessionToken(), adId });
+      if(res.error) return { error: res.error };
+      return { data: true };
+    },
 
     // ── Werkstatt-Zugang — eigenständiger Antrags-/Bestätigungsprozess für
     // Service-Einträge, analog zur Fahrzeugübertragung, aber der Eigentümer
@@ -1837,6 +1854,11 @@ function guard(label, fn){
       record: guard("pointEvents.record", (uid,type,refId,points) => db.recordPointEvent(uid,type,refId,points)),
       list: (uid) => db.getPointEvents(uid),
       syncTotal: guard("pointEvents.syncTotal", (uid,total) => db.syncTotalPoints(uid,total)),
+    },
+    wanted: {
+      list:   () => db.listWantedAds ? db.listWantedAds() : Promise.resolve({data:[]}),
+      save:   guard("wanted.save",   (ad)  => db.saveWantedAd(ad)),
+      remove: guard("wanted.remove", (id)  => db.deleteWantedAd(id)),
     },
     findings: {
       list: (vid) => db.listFindings ? db.listFindings(vid) : Promise.resolve({data:[]}),

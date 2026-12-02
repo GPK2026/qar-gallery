@@ -145,6 +145,12 @@
     dd_status: {},
     goals_done: {},
     journal: [{
+      id: "J_20261202",
+      date: "2. Dezember 2026",
+      type: "milestone",
+      title: "Verkaufsbörse: „Ich suche“ (Gesuche) zusätzlich zu „Anbieten“",
+      text: "NEU: Mitglieder können Gesuche aufgeben — Kategorie (Fahrzeug, Felgen/Reifen, Teile, Sonstiges), Beschreibung, optional Budget „bis … €“ und eigenes Fahrzeug, für das gesucht wird.\n✅ Community: Bereich „🔎 Gesuche“ mit „+ Ich suche“; fremde Gesuche mit „💬 Anbieten“ (startet Chat mit dem Suchenden), eigene mit Bearbeiten/Löschen und Hinweis auf passende Angebote in der Börse.\n✅ Fahrzeugakte → Verkaufsbörse: „Ich suche etwas für dieses Fahrzeug“ (Fahrzeug vorausgewählt).\n🔒 Von Anfang an abgesichert: neue Tabelle wanted_ads für den öffentlichen Schlüssel gesperrt, Zugriff nur über pcn-secure (wantedList/-Save/-Delete; Lesen nur angemeldet, Ändern/Löschen nur Ersteller, max. 20 Gesuche je Konto). Health-Check prüft die Sperre.\n🧪 Server-Tests 11/11, Oberflächentest Handy + Desktop im Demo-Modus ohne Fehler."
+    }, {
       id: "J_20261028",
       date: "28. Oktober 2026",
       type: "milestone",
