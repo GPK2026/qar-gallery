@@ -84,6 +84,13 @@ const INITIAL={
   dd_status:{},goals_done:{},
   journal:[
     {
+      id:"J_20261203",
+      date:"3. Dezember 2026",
+      type:"milestone",
+      title:"Absicherung Welle A, Teil 1: Chats nur noch über den Server",
+      text:"ANLASS: Vorbereitung auf Creator/Spotter-Konten (Mother-App) — vorher müssen die offenen Tabellen dicht sein.\n🔒 threads / messages / message_reactions für den öffentlichen Schlüssel gesperrt. Neue Edge Function pcn-data: Chat-Liste, Senden, Lesen, Löschen, Reaktionen nur für Teilnehmer; Club-Kanal schreibt nur der Vorstand.\n🔒 Systemnachrichten (Scan-Anfrage/-Bestätigung, Übertragung, Werkstatt-Zugang) formuliert jetzt der Server nach Berechtigungsprüfung — vorher konnte jeder Nachrichten im Namen des Vorstands einschleusen. Punkte für bestätigte Scans vergibt der Server.\n🐞 Behoben: Scan-Bestätigung hat nie funktioniert (Spalte payload fehlte, jede Anfrage wurde verworfen).\n👤 Gäste (Kontakt über die öffentliche Akte) bekommen eine Server-Sitzung, gebunden an einen Geräteschlüssel.\n🛠 Admin-Konsole: gesamter Datenzugriff über pcn-data → adminRest (nur is_admin) — T26 damit für alle Tabellen erledigt; Diagnose prüft Sperren weiterhin von außen.\n🧪 Server-Tests 48/48, Oberflächentests App-Chat und Admin-Konsole ohne direkte Tabellenzugriffe.\nNÄCHSTES: vehicle_transfers, users (Welle A), dann Welle B/C.",
+    },
+    {
       id:"J_20261202",
       date:"2. Dezember 2026",
       type:"milestone",
@@ -394,7 +401,7 @@ const DD_TECH=[
   {id:"T24",cat:"Service-Logbuch",sev:"resolved",finding:"logbook war mit dem öffentlichen Schlüssel les-, änder- und löschbar (Grundlage für Siegel und Marktwert). Seit 13.10.2026 nur noch über pcn-secure (logList/logAdd): Eigentümer sieht alles, Werkstatt nur eigene Einträge und schreibt nur mit aktivem Zugang. Healthcheck und Admin-Konsole prüfen jetzt, dass die Tabelle gesperrt ist.",status:"resolved"},
   {id:"T25",cat:"Admin-Rechte",sev:"resolved",finding:"users.is_admin war mit dem öffentlichen Schlüssel änderbar — jeder hätte sich selbst zum Admin machen können. Seit 28.10.2026 setzt der Trigger users_protect_is_admin Änderungen über anon/authenticated zurück; nur Server bzw. Datenbankverwaltung können Admins ernennen.",status:"resolved"},
   {id:"T27",cat:"Werkstatt-Zugang",sev:"resolved",finding:"workshop_access war mit dem öffentlichen Schlüssel beschreibbar — eine Werkstatt hätte sich ohne Zustimmung des Eigentümers freischalten und ins Logbuch schreiben können. Seit 29.10.2026 nur noch über die Edge Function workshop-access (Antrag nur als Werkstatt, Entscheidung/Widerruf nur durch den Eigentümer); Tabelle für anon gesperrt.",status:"resolved"},
-  {id:"T26",cat:"Admin-Konsole",sev:"medium",finding:"Teilweise erledigt (29.10.2026): Der Code im Quelltext ist entfernt, die Konsole meldet sich jetzt mit dem App-Konto an und lässt nur Konten mit is_admin herein (gleiche Sitzung wie das CRM). Offen: Die übrigen Admin-Aktionen (Mitgliederliste mit E-Mails, Beiträge, Events, Nachrichten) lesen/schreiben weiterhin mit dem öffentlichen Schlüssel — schrittweise über eine Server-Funktion führen.",status:"open"},
+  {id:"T26",cat:"Admin-Konsole",sev:"medium",finding:"Erledigt (03.12.2026): Anmeldung mit App-Konto (is_admin), und der gesamte Datenzugriff der Konsole läuft über pcn-data → adminRest (Sitzungs-Token + is_admin, Tabellen-Whitelist, keine Passwort-/Notfall-/Unfalldaten). Der öffentliche Schlüssel wird nur noch für die Sperr-Diagnose genutzt.",status:"resolved"},
   {id:"T21",cat:"Edge Functions",sev:"positive",finding:"Sensible Abläufe laufen über drei getrennte Server-Funktionen mit gleichem Sitzungs-Token: pcn-secure (Login, Passwörter, Notfall, Mängel, Video-Upload), accident-report (Unfallfälle, Fall-Token + Konto), repair-briefing (Werkstatt-Link, Freigaben). Trennung schützt den Login vor Änderungen an Nebenfunktionen.",status:"resolved"},
   {id:"T22",cat:"Sprachsteuerung",sev:"info",finding:"Stufe 1 nutzt die Web Speech API des Browsers: Audio geht an Google (Chrome/Android) bzw. Apple (Safari); Firefox ohne Unterstützung (Button ausgeblendet); iOS-Homescreen-App unzuverlässig. Datenschutzhinweis beim ersten Benutzen, in die Datenschutzerklärung aufnehmen.",status:"noted"},
   {id:"T23",cat:"Benachrichtigungen",sev:"medium",finding:"Kein Push/Mail: Rückfragen und Freigabe-Anfragen der Werkstatt, neue Unfallfälle (debug) und Werkstatt-Abschlüsse sieht man nur beim Öffnen der App. Mailversand (Anbieter, Absender-Domain SPF/DKIM) als nächster Infrastruktur-Schritt.",status:"open"},

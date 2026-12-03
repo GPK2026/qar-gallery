@@ -233,7 +233,32 @@ function doLogout(){
   location.reload();
 }
 
+// Datenzugriff der Konsole: über die Server-Funktion pcn-data (adminRest).
+// Sie prüft Sitzungs-Token + is_admin und liest/schreibt mit Server-Rechten —
+// die Tabellen selbst sind (bzw. werden) für den öffentlichen Schlüssel gesperrt.
 async function api(path,opts={}){
+  try{
+    const method = opts.method || "GET";
+    let body;
+    if(opts.body){ try{ body = JSON.parse(opts.body); }catch(e){ body = undefined; } }
+    const prefer = (opts.headers||{}).Prefer || (opts.headers||{}).prefer;
+    const r = await fetch(SB.replace(/\/rest\/v1$/,"/functions/v1")+"/pcn-data",{method:"POST",
+      headers:{"Content-Type":"application/json",apikey:KEY,Authorization:"Bearer "+KEY},
+      body:JSON.stringify({action:"adminRest", st:sessionStorage.getItem("pcn_crm_st"), path, method, body, prefer})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){
+      if(d.code==="session"){ toast("Sitzung abgelaufen – bitte neu anmelden","err"); setTimeout(doLogout,1500); }
+      return {data:null,error:d.error||d};
+    }
+    const ok = d.status>=200 && d.status<300;
+    if(method==="PATCH"||method==="DELETE") return ok?{data:null}:{data:null,error:d.data};
+    return ok?{data:d.data}:{data:null,error:d.data};
+  }catch(e){return{data:null,error:e.message};}
+}
+
+// Direkt mit dem öffentlichen Schlüssel — NUR für die Diagnose, die prüft,
+// dass gesperrte Tabellen von außen wirklich nicht lesbar sind.
+async function apiPublic(path,opts={}){
   try{
     const isPatch = opts.method==="PATCH" || opts.method==="DELETE";
     const headers = {
@@ -2443,9 +2468,10 @@ async function runFullDiagnostics(){
     // Logbuch
     // Logbuch & Dokumente laufen nur über pcn-secure — mit dem öffentlichen
     // Schlüssel müssen sie gesperrt sein.
-    for(const [tbl,label] of [["logbook","Logbuch"],["vehicle_documents","Dokumentenablage"],["crm_notes","CRM-Notizen"]]){
-      const r = await api(`${tbl}?select=id&limit=1`);
-      check(r?.error?{}:{error:"mit dem öffentlichen Schlüssel lesbar"}, `${label} gesperrt (nur über pcn-secure)`);
+    for(const [tbl,label] of [["logbook","Logbuch"],["vehicle_documents","Dokumentenablage"],["crm_notes","CRM-Notizen"],
+                              ["threads","Chats"],["messages","Nachrichten"],["message_reactions","Reaktionen"],["wanted_ads","Gesuche"]]){
+      const r = await apiPublic(`${tbl}?select=id&limit=1`);
+      check(r?.error?{}:{error:"mit dem öffentlichen Schlüssel lesbar"}, `${label} gesperrt (nur über Server-Funktion)`);
     }
     // Live-Status
     const sIns = await api("vehicle_status",{method:"POST",body:JSON.stringify({

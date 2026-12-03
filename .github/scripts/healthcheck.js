@@ -122,7 +122,7 @@ async function cleanupOldTestData() {
 
   // ── 1. Lesen: sind alle Tabellen erreichbar? ──
   // Pflicht-Tabellen: ohne die läuft nichts
-  for (const t of ["users", "vehicles", "events", "participants", "threads", "messages"]) {
+  for (const t of ["users", "vehicles", "events", "participants"]) {
     const r = await q(`${t}?select=id&limit=1`);
     r.error ? bad(`Lesen: ${t}`, r.error) : ok(`Lesen: ${t}`);
   }
@@ -140,7 +140,7 @@ async function cleanupOldTestData() {
 
   // Geschützte Tabellen: dürfen mit dem öffentlichen Schlüssel NICHT lesbar
   // sein (Zugriff nur über die Edge Function pcn-secure).
-  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads"]) {
+  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions"]) {
     const r = await q(`${t}?select=*&limit=1`);
     r.error ? ok(`Gesperrt: ${t}`) : bad(`Gesperrt: ${t}`, "mit dem öffentlichen Schlüssel lesbar");
   }
@@ -210,35 +210,7 @@ async function cleanupOldTestData() {
         : ok("Fahrzeug löschen (vehicles DELETE)");
     }
 
-    // Thread + Nachricht
-    const tid = `ad000000-0000-4000-8000-${String(uid).replace(/-/g, "").slice(-12)}`;
-    const tIns = await q("threads", {
-      method: "POST",
-      body: JSON.stringify({
-        id: tid, participants: [uid, "00000000-0000-0000-0000-000000000000"],
-        vehicle_name: "Healthcheck", anonymous: false, created_at: new Date().toISOString(),
-      }),
-    });
-    tIns.error ? bad("Chat anlegen (threads INSERT)", tIns.error) : ok("Chat anlegen (threads INSERT)");
-
-    if (!tIns.error) {
-      const mIns = await q("messages", {
-        method: "POST",
-        body: JSON.stringify({
-          thread_id: tid, from_id: "00000000-0000-0000-0000-000000000000",
-          text: "Healthcheck", is_system: true, created_at: new Date().toISOString(),
-        }),
-      });
-      mIns.error ? bad("Nachricht senden (messages INSERT)", mIns.error) : ok("Nachricht senden (messages INSERT)");
-
-      // Löschen + verifizieren
-      await q(`messages?thread_id=eq.${tid}`, { method: "DELETE" });
-      await q(`threads?id=eq.${tid}`, { method: "DELETE" });
-      const tGone = await q(`threads?id=eq.${tid}&select=id`);
-      (tGone.data && tGone.data.length)
-        ? bad("Chat löschen (threads DELETE)", "42501 Löschung wirkungslos")
-        : ok("Chat löschen (threads DELETE)");
-    }
+    // Chats (threads/messages) laufen nur noch über pcn-data — oben als "Gesperrt" geprüft
 
     // Aufräumen — muss immer laufen, auch wenn oben etwas fehlschlug
     await cleanupTestUser(uid, testId);

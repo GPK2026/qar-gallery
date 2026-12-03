@@ -23,6 +23,8 @@
 //   registerWorkshop { workshopName, workshopAddress, contactName, email,
 //                      password, phone, tradeRegisterNumber }   → { user, st }
 //   changePassword   { st, newPassword }                       → { ok }
+//   guestContact     { name?, email, deviceKey, contactAccepted, marketingOptIn } → { user, st }
+//   (Gast schreibt über die öffentliche Akte; Sitzung an Geräteschlüssel gebunden)
 //   emergencyList    { st, vehicleId }                         → { profiles }
 //   emergencySave    { st, vehicleId, profile }                → { id }
 //   emergencyDelete  { st, profileId }                         → { ok }
@@ -83,7 +85,7 @@ function limited(key: string, limit: number): boolean {
   return false;
 }
 const LIMITS: Record<string, number> = {
-  login: 30, register: 10, registerWorkshop: 5, changePassword: 10,
+  login: 30, register: 10, registerWorkshop: 5, changePassword: 10, guestContact: 30,
   emergencyList: 120, emergencySave: 60, emergencyDelete: 30, emergencyByCode: 15,
   findingsList: 240, findingSave: 120, findingDelete: 60, findingVideoUploadUrl: 40,
   briefingCreate: 30, briefingList: 120, briefingRevoke: 30, briefingGet: 120,
@@ -326,6 +328,50 @@ Deno.serve(async (req: Request) => {
       }).select(USER_COLS).single();
       if (error) throw new Error(error.message);
       await setCredential(user.id, pw);
+      return json({ user, st: await issueToken(user.id) });
+    }
+
+    // ── Gast-Kontakt (öffentliche Akte → Nachricht an den Halter) ─────────
+    // Gäste haben kein Passwort. Ihre Sitzung hängt an einem zufälligen
+    // Geräteschlüssel (wie ein Passwort gespeichert). Wer nur die E-Mail eines
+    // Gastes kennt, bekommt so keinen Zugriff auf dessen Chats.
+    if (action === "guestContact") {
+      const mail = email(b.email);
+      const deviceKey = typeof b.deviceKey === "string" && /^[A-Za-z0-9_-]{32,128}$/.test(b.deviceKey) ? b.deviceKey : null;
+      if (!mail || !deviceKey) return json({ error: "Gültige E-Mail angeben" }, 400);
+      if (b.contactAccepted !== true) return json({ error: "Bitte der Kontaktaufnahme zustimmen" }, 400);
+      if (limited(`guest-mail:${mail}`, 10)) return json({ error: "Zu viele Versuche – bitte später erneut versuchen." }, 429);
+      const nowIso = new Date().toISOString();
+      const CONSENT_VERSION = "guest-contact-2026-07";
+      const existing = await getUserByEmail(mail);
+      let user: any;
+      if (existing) {
+        if (existing.role !== "guest") return json({ error: "Diese E-Mail gehört zu einem Mitgliedskonto – bitte anmelden." }, 409);
+        const stored = await getCredential(existing.id);
+        if (stored) {
+          if (!(await verifyPassword(deviceKey, stored)))
+            return json({ error: "Mit dieser E-Mail wurde bereits von einem anderen Gerät geschrieben. Bitte dort weiterschreiben oder ein Konto anlegen." }, 409);
+        } else {
+          await setCredential(existing.id, deviceKey);
+        }
+        const patch: Record<string, unknown> = { last_seen: nowIso };
+        const { data: full } = await db.from("users").select("contact_consent_at,marketing_consent_at").eq("id", existing.id).maybeSingle();
+        if (!full?.contact_consent_at) { patch.contact_consent_at = nowIso; patch.contact_consent_version = CONSENT_VERSION; }
+        if (b.marketingOptIn === true && !full?.marketing_consent_at) { patch.marketing_consent_at = nowIso; patch.marketing_consent_version = CONSENT_VERSION; }
+        await db.from("users").update(patch).eq("id", existing.id);
+        user = existing;
+      } else {
+        const { data, error } = await db.from("users").insert({
+          name: str(b.name, 120) || mail, email: mail, role: "guest", member_nr: null, guest_created_at: nowIso,
+          guest_source: "vehicle_contact",
+          contact_consent_at: nowIso, contact_consent_version: CONSENT_VERSION,
+          marketing_consent_at: b.marketingOptIn === true ? nowIso : null,
+          marketing_consent_version: b.marketingOptIn === true ? CONSENT_VERSION : null,
+        }).select(USER_COLS).single();
+        if (error) throw new Error(error.message);
+        user = data;
+        await setCredential(user.id, deviceKey);
+      }
       return json({ user, st: await issueToken(user.id) });
     }
 

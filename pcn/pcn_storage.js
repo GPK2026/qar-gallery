@@ -629,45 +629,22 @@ const PCN_STORAGE = (() => {
     // Art. 7 Abs. 4 DSGVO) — die eine ist Voraussetzung für die Kontaktaufnahme,
     // die andere ein eigener, freiwilliger Zweck (Marketing/Lead-Nutzung).
     async registerGuest(name, email, consent={}) {
-      const nowIso = now();
-      const CONSENT_VERSION = "guest-contact-2026-07";
-      const {data:existing} = await supabase._q("users","?email=eq."+encodeURIComponent(email));
-      if(existing&&existing.length>0){
-        const u = existing[0];
-        if(u.role !== "guest") return { error: "E-Mail bereits als Mitglied registriert" };
-        // Bei erneutem Kontakt: Einwilligungen ggf. nachtragen/aktualisieren
-        const patch = {};
-        if(consent.contactAccepted && !u.contact_consent_at){
-          patch.contact_consent_at = nowIso;
-          patch.contact_consent_version = CONSENT_VERSION;
-        }
-        if(consent.marketingOptIn && !u.marketing_consent_at){
-          patch.marketing_consent_at = nowIso;
-          patch.marketing_consent_version = CONSENT_VERSION;
-        }
-        if(Object.keys(patch).length) await supabase._patch("users","id=eq."+u.id, patch);
-        const session = { id:u.id, name:u.name, email:u.email, role:"guest", memberNr:null };
-        safeStore.setItem("pcn_session", JSON.stringify(session));
-        return { data: session };
+      // Gast-Sitzung vom Server (pcn-secure), gebunden an einen zufälligen
+      // Geräteschlüssel — Chats sind nur noch über die Server-Funktion lesbar.
+      let deviceKey = null;
+      try { deviceKey = safeStore.getItem("pcn_guest_key"); } catch(e){}
+      if(!deviceKey || !/^[A-Za-z0-9_-]{32,128}$/.test(deviceKey)){
+        const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+        deviceKey = Array.from(bytes).map(b=>b.toString(16).padStart(2,"0")).join("");
+        try { safeStore.setItem("pcn_guest_key", deviceKey); } catch(e){}
       }
-      const user = {
-        name, email, role:"guest", member_nr:null, guest_created_at:nowIso,
-        // Kennzeichnet: diese Person kam über eine Fahrzeug-Kontaktanfrage,
-        // nicht über eine App-Registrierung. Wird gebraucht, um in der
-        // Mitgliederliste zwischen "wartet auf App-Freigabe" und
-        // "hat einmal eine Nachricht geschickt" zu unterscheiden — beide
-        // teilten sich bislang denselben role="guest"-Wert.
-        guest_source: "vehicle_contact",
-        contact_consent_at: consent.contactAccepted ? nowIso : null,
-        contact_consent_version: consent.contactAccepted ? CONSENT_VERSION : null,
-        marketing_consent_at: consent.marketingOptIn ? nowIso : null,
-        marketing_consent_version: consent.marketingOptIn ? CONSENT_VERSION : null,
-      };
-      const res = await supabase._post("users", user);
-      if(res.error) return res;
-      const u = { id:res.data.id, name, email, role:"guest", memberNr:null };
-      safeStore.setItem("pcn_session", JSON.stringify(u));
-      return { data: u };
+      const res = await secureApi("guestContact", { name, email, deviceKey,
+        contactAccepted: !!consent.contactAccepted, marketingOptIn: !!consent.marketingOptIn });
+      if(res.error) return { error: res.error };
+      const u = res.data.user;
+      const session = { id:u.id, name:u.name, email:u.email, role:"guest", memberNr:null, st: res.data.st };
+      safeStore.setItem("pcn_session", JSON.stringify(session));
+      return { data: session };
     },
 
     async login(email) {
@@ -1312,22 +1289,11 @@ const PCN_STORAGE = (() => {
     },
 
     async anonymizeVehicleMessages(vehicleId, sellerUserId) {
-      // Bei Uebertragung: NUR Nachrichten-Threads, die zu DIESEM Fahrzeug
-      // gehoeren, werden bereinigt. Andere Threads des Verkaeufers (andere
-      // Fahrzeuge, allgemeine Chats) bleiben komplett unberuehrt. Innerhalb
-      // der betroffenen Threads werden nur die EIGENEN Nachrichten des
-      // Verkaeufers anonymisiert — die des Gespraechspartners bleiben fuer
-      // diesen unveraendert sichtbar (wie bei einer Kontoloeschung ueblich).
-      const threadsRes = await supabase._q("threads","?vehicle_id=eq."+vehicleId+"&select=id");
-      if(threadsRes.error || !threadsRes.data?.length) return { data: { cleaned: 0 } };
-      let cleaned = 0;
-      for(const t of threadsRes.data){
-        const msgRes = await supabase._patch("messages",
-          "thread_id=eq."+t.id+"&from_id=eq."+sellerUserId,
-          {text:"Nachricht wurde bei Fahrzeugübertragung entfernt", is_system:false});
-        if(!msgRes.error) cleaned++;
-      }
-      return { data: { cleaned, threadsAffected: threadsRes.data.length } };
+      // Bei Übertragung: eigene Nachrichten des Verkäufers in den Chats zu
+      // DIESEM Fahrzeug unkenntlich machen — über die Server-Funktion.
+      const res = await secureApi("chatAnonymizeForTransfer", { st: sessionToken(), vehicleId, sellerUserId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: { cleaned: res.data.cleaned } };
     },
 
     async finalizeTransfer(transferId) {
@@ -1553,101 +1519,64 @@ const PCN_STORAGE = (() => {
       return await supabase._q("event_history","?vehicle_id=eq."+vehicleId+"&order=date.desc");
     },
 
-    // ── Threads ──
+    // ── Threads ── (gesperrte Tabellen; nur über die Server-Funktion pcn-data)
     async getThreads(userId) {
-      // Supabase array contains filter — embed messages via PostgREST resource embedding
-      const res = await supabase._q("threads","?participants=cs.{"+userId+"}&select=*,messages(*)&order=created_at.desc");
-      if(res.error) return res;
-      // Normalize: messages table uses from_id/created_at — map to app shape {from,text,ts,read,isSystem}
-      const mapped = (res.data||[]).map(t => ({
-        ...t,
-        vehicleId: t.vehicle_id||t.vehicleId,
-        vehicleName: t.vehicle_name||t.vehicleName||"",
-        messages: (t.messages||[])
-          .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at))
-          .map(m=>({
-            id: m.id, from: m.from_id, text: m.text,
-            ts: new Date(m.created_at).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}),
-            created_at: m.created_at,
-            read: m.read, isSystem: m.is_system,
-          })),
-      }));
-      return { data: mapped };
+      if(!sessionToken()) return { data: [] };
+      const res = await secureApi("chatList", { st: sessionToken() }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data.threads||[] };
     },
     async getThread(threadId) {
-      const {data:rows,error} = await supabase._q("threads","?id=eq."+threadId+"&select=*,messages(*)");
-      if(error) return { error };
-      const t = rows&&rows[0];
-      if(!t) return { data: null };
-      return { data: {
-        ...t,
-        messages: (t.messages||[])
-          .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at))
-          .map(m=>({
-            id: m.id, from: m.from_id, text: m.text,
-            ts: new Date(m.created_at).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}),
-            read: m.read, isSystem: m.is_system,
-          })),
-      }};
+      const res = await secureApi("chatGet", { st: sessionToken(), threadId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data.thread };
     },
     async createThread(participants, vehicleId, vehicleName) {
-      const res = await supabase._post("threads",{
-        participants, vehicle_id:vehicleId, vehicle_name:vehicleName,
-        anonymous:true, created_at:now()
-      });
-      if(res.error) return res;
-      return { data: {...res.data, messages:[]} };
+      const res = await secureApi("chatCreate", { st: sessionToken(), participants, vehicleId: vehicleId||null, vehicleName: vehicleName||null }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data.thread };
     },
     async sendMessage(threadId, fromId, text) {
-      return await supabase._post("messages",{
-        thread_id:threadId, from_id:fromId, text,
-        is_system:fromId==="system", created_at:now()
-      });
+      const res = await secureApi("chatSend", { st: sessionToken(), threadId, text, system: fromId==="system" }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data.message };
     },
     async markRead(threadId, userId) {
-      return await supabase._patch("messages",
-        "thread_id=eq."+threadId+"&from_id=neq."+userId,{read:true});
+      const res = await secureApi("chatMarkRead", { st: sessionToken(), threadId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: true };
     },
     async deleteThread(threadId) {
-      // Delete messages first, then thread
-      await supabase._delete("messages","thread_id=eq."+threadId);
-      const res = await supabase._delete("threads","id=eq."+threadId);
-      if(res.error) return res;
-      // Verifizieren: RLS blockiert still mit 204 — prüfen ob wirklich weg
-      const check = await supabase._q("threads","?id=eq."+threadId+"&select=id");
-      if(check.data && check.data.length){
-        return { error: "Löschung von der Datenbank blockiert (fehlende DELETE-Policy)" };
-      }
+      const res = await secureApi("chatDelete", { st: sessionToken(), threadId }, "pcn-data");
+      if(res.error) return { error: res.error };
       return { data: true };
     },
     async deleteMessage(msgId) {
-      return await supabase._delete("messages","id=eq."+msgId);
+      const res = await secureApi("chatDeleteMessage", { st: sessionToken(), messageId: msgId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: true };
     },
-
-    // Emoji-Reaktionen (WhatsApp-Stil) — eigene fetch-Anfrage mit PostgREST-
-    // Upsert-Header statt die geteilte _post-Funktion zu verändern, um keine
-    // Nebenwirkungen an den vielen anderen Stellen zu riskieren, die _post nutzen.
     async setReaction(messageId, userId, emoji) {
-      const r = await fetch(SUPABASE_URL_get()+"/rest/v1/message_reactions", {
-        method:"POST",
-        headers: {...supabase._h(), "Prefer":"resolution=merge-duplicates,return=representation"},
-        body: JSON.stringify({ message_id: messageId, user_id: userId, emoji })
-      });
-      if(!r.ok) return { error: await r.text() };
-      const d = await r.json();
-      return { data: Array.isArray(d)?d[0]:d };
+      const res = await secureApi("reactSet", { st: sessionToken(), messageId, emoji }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data.reaction };
     },
     async removeReaction(messageId, userId) {
-      return await supabase._delete("message_reactions",
-        "message_id=eq."+messageId+"&user_id=eq."+userId);
+      const res = await secureApi("reactRemove", { st: sessionToken(), messageId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: true };
     },
     async getReactions(threadId) {
-      // Alle Reaktionen für Nachrichten dieses Threads auf einmal laden,
-      // statt pro Nachricht einzeln nachzufragen.
-      const msgIds = await supabase._q("messages","?thread_id=eq."+threadId+"&select=id");
-      if(msgIds.error || !msgIds.data?.length) return { data: [] };
-      const ids = msgIds.data.map(m=>m.id).join(",");
-      return await supabase._q("message_reactions","?message_id=in.("+ids+")&select=*");
+      const res = await secureApi("reactList", { st: sessionToken(), threadId }, "pcn-data");
+      if(res.error) return { data: [] };
+      return { data: res.data.reactions||[] };
+    },
+    // Systemnachrichten (Scan-Anfrage/-Bestätigung, Übertragung, Werkstatt) —
+    // formuliert und geprüft vom Server.
+    async notify(type, params={}) {
+      const res = await secureApi("notify", { st: sessionToken(), type, ...params }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data };
     },
     cancel: (regId) => supabase._delete("participants","id=eq."+regId),  // via events.cancel gewrappt
     async getStats(userId) {
@@ -1655,7 +1584,7 @@ const PCN_STORAGE = (() => {
         supabase._q("vehicles","?user_id=eq."+userId+"&select=count"),
         supabase._q("reminders","?user_id=eq."+userId+"&done=eq.false&select=count"),
         supabase._q("participants","?user_id=eq."+userId+"&select=count"),
-        supabase._q("threads","?participants=cs.{"+userId+"}&select=count"),
+        Promise.resolve({ data: [] }), // Chats: gesperrte Tabelle, Anzahl kommt aus der Chat-Liste
       ]);
       return { data:{
         vehicles:(v.data||[]).length, reminders:(r.data||[]).length,
@@ -1923,6 +1852,7 @@ function guard(label, fn){
       removeReaction: guard("threads.removeReaction", (mid, uid)   => db.removeReaction ? db.removeReaction(mid, uid) : Promise.resolve({error:"not supported"})),
       getReactions: (tid)                  => db.getReactions ? db.getReactions(tid) : Promise.resolve({data:[]}),
     },
+    notify: guard("notify", (type, params) => db.notify ? db.notify(type, params) : Promise.resolve({error:"not supported"})),
     stats: (uid) => db.getStats(uid),
   };
 })();

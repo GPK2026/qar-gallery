@@ -3343,79 +3343,28 @@ function PCNInner() {
     if(data && !alreadyRecorded) setDbPointEvents(prev=>[...prev, {eventType:"view_akte", refId:vehicleId, points:POINTS.view_akte}]);
   };
 
-  // Request scan confirmation from owner — sends admin message
+  // Scan-Bestätigung beim Halter anfragen — die Systemnachricht formuliert
+  // und prüft der Server (pcn-data → notify), nicht mehr die App selbst.
   const requestScanConfirm = async (vehicle) => {
     const ownerId = vehicle.userId || vehicle.user_id;
-    if(!ownerId || !me?.id || ownerId===me.id) return;
-    const DB = window.PCN_DB;
-    if(!DB) return;
-    // Create a pending scan request in threads
-    const threadId = adminThreadId(ownerId);
-    const reqText = `🔍 QR-Scan-Bestätigung: ${me.name||"Ein Mitglied"} hat deinen ${vehicle.hersteller||""} ${vehicle.modell||""} (${vehicle.qarId||vehicle.qar_id||""}) gescannt. Bitte bestätige den Scan — der Nutzer erhält dann ${POINTS.qr_scan} Punkte.`;
-    // Send via DB
-    try {
-      const ex = await DB.threads.list(ownerId);
-      const hasThread = ex.data?.some(t=>t.id===threadId);
-      if(!hasThread) {
-        await fetch(`${sbUrl()}/rest/v1/threads`,{
-          method:"POST",
-          headers: sbHead(),
-          body:JSON.stringify({id:threadId,participants:[ownerId,ADMIN_UUID],vehicle_name:"PCN Vorstand",anonymous:false,created_at:new Date().toISOString()})
-        });
-      }
-      // Include scan requester ID in payload so owner can confirm
-      await fetch(`${sbUrl()}/rest/v1/messages`,{
-        method:"POST",
-        headers: sbHead(),
-        body:JSON.stringify({
-          thread_id:threadId,
-          from_id:"00000000-0000-0000-0000-000000000000",
-          text:reqText,
-          is_system:true,
-          payload:JSON.stringify({type:"scan_request",scannerId:me.id,scannerName:me.name,vehicleId:vehicle.id,vehicleName:`${vehicle.hersteller||""} ${vehicle.modell||""}`,qarId:vehicle.qarId||vehicle.qar_id}),
-          created_at:new Date().toISOString()
-        })
-      });
-      toast_("Bestätigung angefragt — Fahrzeugbesitzer wird benachrichtigt 📨");
-    } catch(e) { console.log("Scan req err:", e); }
+    if(!ownerId || !me?.id || ownerId===me.id || isDemo) return;
+    const DB = window.PCN_DB; if(!DB?.notify) return;
+    const {error} = await DB.notify("scan_request", {vehicleId: vehicle.id}).catch(e=>({error:e?.message}));
+    if(error){ console.warn("Scan-Anfrage nicht zugestellt:", error); return; }
+    toast_("Bestätigung angefragt — Fahrzeugbesitzer wird benachrichtigt 📨");
   };
 
-  // Confirm scan — called when owner taps confirm (from their admin thread)
+  // Scan bestätigen — der Halter tippt in seinem Vorstands-Chat auf
+  // „Scan bestätigen“. Punkte und Nachricht an den Scanner vergibt der Server,
+  // nachdem er geprüft hat, dass es eine offene Anfrage für dieses Fahrzeug gibt.
   const confirmScan = async (scannerId, vehicleId, scannerName) => {
     const DB = window.PCN_DB;
     if(!DB){ toast_("Nicht verfügbar","err"); return; }
-    // WICHTIG: Punkte gehen an den SCANNER (scannerId), nicht an den
-    // aktuellen Nutzer (der Eigentümer, der hier nur bestätigt). Vorher
-    // lag das faelschlich im localStorage des Eigentuemer-Geraets, wodurch
-    // der Scanner es nie sehen konnte — jetzt korrekt serverseitig unter
-    // dem Scanner selbst gespeichert.
-    const refId = `${scannerId}:${vehicleId}`;
-    const {alreadyRecorded} = await DB.pointEvents.record(scannerId, "qr_scan", refId, POINTS.qr_scan).catch(()=>({}));
-    if(alreadyRecorded){ toast_("Scan bereits bestätigt"); return; }
-    // Bestätigung an den Scanner — Demo-Modus schreibt nicht in die echte DB,
-    // Zugangsdaten kommen aus der Config statt hardcoded im Quelltext.
-    if(!isDemo){
-      const threadId = adminThreadId(scannerId);
-      const cfg = (window.PCN_CONFIG||{});
-      try {
-        await fetch(`${cfg.supabaseUrl}/rest/v1/messages`,{
-          method:"POST",
-          headers:{
-            "apikey": cfg.supabaseKey,
-            "Authorization": "Bearer " + cfg.supabaseKey,
-            "Content-Type":"application/json",
-          },
-          body:JSON.stringify({
-            thread_id:threadId, from_id:ADMIN_UUID,
-            text:`✅ Dein QR-Scan wurde bestätigt! Du erhältst +${POINTS.qr_scan} Punkte. 🏎️`,
-            is_system:true,
-            payload:JSON.stringify({type:"scan_confirmed",vehicleId,scannerId}),
-            created_at:new Date().toISOString()
-          })
-        });
-      } catch(e) { console.warn("Scan-Bestätigung nicht zugestellt:", e); }
-    }
-    toast_(`✓ Scan bestätigt — Nutzer erhält +${POINTS.qr_scan} Punkte`);
+    if(isDemo){ toast_(`✓ Scan bestätigt (Demo) — ${scannerName||"Nutzer"} erhält +${POINTS.qr_scan} Punkte`); return; }
+    const {data,error} = await DB.notify("scan_confirm", {vehicleId, scannerId}).catch(e=>({error:e?.message}));
+    if(error){ toast_(error,"err"); return; }
+    if(data?.alreadyRecorded){ toast_("Scan bereits bestätigt"); return; }
+    toast_(`✓ Scan bestätigt — ${scannerName||"Nutzer"} erhält +${POINTS.qr_scan} Punkte`);
   };
 
   // Prüft ob eine Fahrzeugakte vollständig gepflegt ist
@@ -4222,6 +4171,9 @@ function PCNInner() {
 
     refreshAllLive();
     if(!tryRealtime()) startPolling();
+    // Chats laufen über die Server-Funktion (gesperrte Tabellen) — Realtime
+    // meldet neue Nachrichten nicht mehr, daher Chat-Liste regelmäßig nachladen.
+    const ivChats = setInterval(()=>{ if(!document.hidden) refreshThreads(); }, 20000);
 
     // Fast polling when user is actively in chat screen (3s)
     let fastPoll = null;
@@ -4230,7 +4182,7 @@ function PCNInner() {
       // Will be set by screen change — see below
     };
 
-    return ()=>{ cleanup&&cleanup(); origCleanup(); if(fastPoll) clearInterval(fastPoll); };
+    return ()=>{ cleanup&&cleanup(); origCleanup(); clearInterval(ivChats); if(fastPoll) clearInterval(fastPoll); };
   },[me?.id, isDemo]);
 
   // ── Fallback-Polling (8s) beim aktiven Chat — NUR wenn Realtime gerade
@@ -4242,7 +4194,8 @@ function PCNInner() {
     if(screen!=="chat"||!activeThread||!me?.id) return;
     const DB=window.PCN_DB; if(!DB) return;
     const fast=setInterval(async()=>{
-      if(realtimeActiveRef.current) return; // Realtime übernimmt bereits
+      // Nachrichten sind gesperrt (nur über pcn-data) — Realtime liefert sie
+      // nicht mehr, deshalb im offenen Chat immer nachladen.
       const {data:liveThreads}=await DB.threads.list(me.id);
       if(liveThreads){
         setThreads(prev=>{
@@ -4251,7 +4204,7 @@ function PCNInner() {
           return next;
         });
       }
-    },8000);
+    },5000);
     return ()=>clearInterval(fast);
   },[screen,activeThread,me?.id]);
 
@@ -5910,26 +5863,8 @@ Regeln:
   // selbst in seine Fahrzeugakte schauen, um den offenen Antrag zu bemerken.
   const notifySellerOfTransferRequest = async (sellerUserId, vehicleId, vehicle) => {
     if(!sellerUserId || isDemo) return;
-    const threadId = adminThreadId(sellerUserId);
-    const cfg = (window.PCN_CONFIG||{});
-    const vLabel = vehicle ? `${vehicle.hersteller||""} ${vehicle.modell||""}`.trim() : "dein Fahrzeug";
-    try {
-      await fetch(`${cfg.supabaseUrl}/rest/v1/messages`,{
-        method:"POST",
-        headers:{
-          "apikey": cfg.supabaseKey,
-          "Authorization": "Bearer " + cfg.supabaseKey,
-          "Content-Type":"application/json",
-        },
-        body:JSON.stringify({
-          thread_id:threadId, from_id:ADMIN_UUID,
-          text:`🔑 Jemand möchte ${vLabel} übernehmen — bitte den Antrag in deiner Fahrzeugakte bestätigen oder ablehnen.`,
-          is_system:true,
-          payload:JSON.stringify({type:"transfer_requested",vehicleId}),
-          created_at:new Date().toISOString()
-        })
-      });
-    } catch(e) { console.warn("Übertragungs-Benachrichtigung nicht zugestellt:", e); }
+    const {error} = await window.PCN_DB.notify("transfer_requested", {vehicleId}).catch(e=>({error:e?.message}));
+    if(error) console.warn("Übertragungs-Benachrichtigung nicht zugestellt:", error);
   };
 
   // Benachrichtigt den Käufer aktiv, wenn der Verkäufer seinen Teil der
@@ -5937,66 +5872,20 @@ Regeln:
   // nachschauen, ob er noch final zustimmen muss.
   const notifyBuyerOfSellerConfirmation = async (buyerUserId, vehicleId, vehicle) => {
     if(!buyerUserId || isDemo) return;
-    const threadId = adminThreadId(buyerUserId);
-    const cfg = (window.PCN_CONFIG||{});
-    const vLabel = vehicle ? `${vehicle.hersteller||""} ${vehicle.modell||""}`.trim() : "das Fahrzeug";
-    try {
-      await fetch(`${cfg.supabaseUrl}/rest/v1/messages`,{
-        method:"POST",
-        headers:{
-          "apikey": cfg.supabaseKey,
-          "Authorization": "Bearer " + cfg.supabaseKey,
-          "Content-Type":"application/json",
-        },
-        body:JSON.stringify({
-          thread_id:threadId, from_id:ADMIN_UUID,
-          text:`✅ Der Verkäufer hat die Übertragung von ${vLabel} bestätigt — bitte gib jetzt deine finale Bestätigung, um die Übernahme abzuschließen.`,
-          is_system:true,
-          payload:JSON.stringify({type:"transfer_seller_confirmed",vehicleId}),
-          created_at:new Date().toISOString()
-        })
-      });
-    } catch(e) { console.warn("Käufer-Benachrichtigung nicht zugestellt:", e); }
+    const {error} = await window.PCN_DB.notify("transfer_seller_confirmed", {vehicleId, buyerUserId}).catch(e=>({error:e?.message}));
+    if(error) console.warn("Käufer-Benachrichtigung nicht zugestellt:", error);
   };
 
   // ── Werkstatt-Zugang: Anfrage, Entscheidung, Widerruf ───────────────────
   const notifyOwnerOfWorkshopRequest = async (ownerUserId, vehicleId, workshopName) => {
     if(!ownerUserId || isDemo) return;
-    const threadId = adminThreadId(ownerUserId);
-    const cfg = (window.PCN_CONFIG||{});
-    try {
-      await fetch(`${cfg.supabaseUrl}/rest/v1/messages`,{
-        method:"POST",
-        headers:{ "apikey": cfg.supabaseKey, "Authorization": "Bearer " + cfg.supabaseKey, "Content-Type":"application/json" },
-        body:JSON.stringify({
-          thread_id:threadId, from_id:ADMIN_UUID,
-          text:`🔧 ${workshopName||"Eine Werkstatt"} möchte einen Service-Eintrag für dein Fahrzeug erstellen — bitte in deiner Fahrzeugakte bestätigen oder ablehnen.`,
-          is_system:true,
-          payload:JSON.stringify({type:"workshop_access_requested",vehicleId}),
-          created_at:new Date().toISOString()
-        })
-      });
-    } catch(e) { console.warn("Werkstatt-Anfrage-Benachrichtigung nicht zugestellt:", e); }
+    const {error} = await window.PCN_DB.notify("workshop_access_requested", {vehicleId}).catch(e=>({error:e?.message}));
+    if(error) console.warn("Werkstatt-Anfrage-Benachrichtigung nicht zugestellt:", error);
   };
   const notifyWorkshopOfDecision = async (workshopUserId, vehicleId, accepted, scope, vehicle) => {
     if(!workshopUserId || isDemo) return;
-    const threadId = adminThreadId(workshopUserId);
-    const cfg = (window.PCN_CONFIG||{});
-    const vLabel = vehicle ? `${vehicle.hersteller||""} ${vehicle.modell||""}`.trim() : "das Fahrzeug";
-    const text = accepted
-      ? `✅ Zugang für ${vLabel} bestätigt (${scope==="ongoing"?"dauerhaft, bis widerrufen":"für einen Eintrag"}) — du kannst jetzt einen Service-Eintrag erstellen.`
-      : `❌ Die Anfrage für ${vLabel} wurde abgelehnt.`;
-    try {
-      await fetch(`${cfg.supabaseUrl}/rest/v1/messages`,{
-        method:"POST",
-        headers:{ "apikey": cfg.supabaseKey, "Authorization": "Bearer " + cfg.supabaseKey, "Content-Type":"application/json" },
-        body:JSON.stringify({
-          thread_id:threadId, from_id:ADMIN_UUID, text, is_system:true,
-          payload:JSON.stringify({type:"workshop_access_decided",vehicleId,accepted}),
-          created_at:new Date().toISOString()
-        })
-      });
-    } catch(e) { console.warn("Werkstatt-Entscheidungs-Benachrichtigung nicht zugestellt:", e); }
+    const {error} = await window.PCN_DB.notify("workshop_access_decided", {vehicleId, workshopUserId, accepted:!!accepted, scope}).catch(e=>({error:e?.message}));
+    if(error) console.warn("Werkstatt-Entscheidungs-Benachrichtigung nicht zugestellt:", error);
   };
   const requestWorkshopAccessForVehicle = async (vehicleId) => {
     const DB=window.PCN_DB;
