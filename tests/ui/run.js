@@ -55,6 +55,10 @@ const closeDemoBanner = (p) => p.evaluate(() => {
 async function demoTour(browser, base, vp, name) {
   const { p, errs } = await basePage(browser, vp);
   await p.route(/supabase\.co/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+  const day = (o) => { const d = new Date(); d.setDate(d.getDate() + o); return d.toISOString().slice(0, 10); };
+  await p.route(/supabase\.co\/rest\/v1\/events/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([
+    { id: "ev_past", name: "Testfahrt Vergangen", date: day(-20), location: "A", category: "Ausfahrt", max_participants: 30 },
+    { id: "ev_future", name: "Testfahrt Zukunft", date: day(10), location: "B", category: "Track", max_participants: 30 }]) }));
   await p.goto(base + "/pcn/", { waitUntil: "domcontentloaded" });
   await p.waitForSelector("text=Demo ansehen", { timeout: 20000 });
   await p.click("text=Demo ansehen");
@@ -66,6 +70,14 @@ async function demoTour(browser, base, vp, name) {
     if (await l.count()) { await l.click({ timeout: 5000 }).then(() => tabs++).catch(() => {}); await p.waitForTimeout(900); }
   }
   ok(tabs === 5, `${name}: alle 5 Tabs erreichbar (${tabs}/5)`);
+  // Events: nur heute/Zukunft, Vergangene ausgegraut hinter einem Knopf
+  await p.getByText("Events", { exact: true }).last().click(); await p.waitForTimeout(800);
+  await p.getByText("☰ Liste").click().catch(() => {}); await p.waitForTimeout(500);
+  const evTxt = await p.evaluate(() => document.body.innerText);
+  ok(evTxt.includes("Testfahrt Zukunft") && !evTxt.includes("Testfahrt Vergangen"), `${name}: Event-Liste zeigt nur kommende Events`);
+  await p.locator("text=Vergangene Veranstaltungen anzeigen").click().catch(() => {}); await p.waitForTimeout(500);
+  ok(await p.locator("text=Testfahrt Vergangen >> visible=true").count() > 0 && await p.locator("text=Vorbei >> visible=true").count() > 0, `${name}: vergangene Events separat, als „Vorbei“`);
+  await p.locator("text=Zurück zu kommenden Veranstaltungen").click().catch(() => {}); await p.waitForTimeout(300);
   // Gesuche in der Community
   await p.getByText("Community", { exact: true }).last().click();
   await p.waitForTimeout(900);

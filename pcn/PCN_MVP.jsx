@@ -1591,6 +1591,8 @@ const POINTS = {
   // ── Einführung nach der Registrierung ──
   onboarding_step:   50,   // je bestätigter Erklär-Schritt ("Verstanden")
   onboarding_done:  150,   // Bonus für die komplette Einführung
+  favorites_three:  150,   // 3 Favoriten aus der Community gewählt (einmalig;
+                           // point_events "onboarding", ref_id "favoriten")
 };
 
 // Geführte Einführung (wie der Unfall-Ablauf): jeder Schritt muss mit
@@ -4210,6 +4212,20 @@ function PCNInner() {
       }, 1200);
     }).catch(()=>{});
   },[me?.geburtstag, me?.id, dbPointEvents]);
+
+  // Onboarding: 3 Favoriten aus der Community → einmalig Punkte
+  const favAwardRef = useRef(false);
+  useEffect(()=>{
+    if(!me?.id || isDemo || me?.role==="guest") return;
+    if(favorites.length < 3 || onboardingConfirmed.has("favoriten") || favAwardRef.current) return;
+    favAwardRef.current = true;
+    const pts = POINTS.favorites_three;
+    window.PCN_DB?.pointEvents.record(me.id, "onboarding", "favoriten", pts).then((res)=>{
+      if(res?.error && !res?.alreadyRecorded){ favAwardRef.current = false; return; }
+      setDbPointEvents(prev=>prev.some(e=>e.eventType==="onboarding"&&String(e.refId)==="favoriten") ? prev : [...prev, {eventType:"onboarding", refId:"favoriten", points:pts}]);
+      if(!res?.alreadyRecorded) setTimeout(()=>toast_(`❤️ 3 Favoriten gewählt · +${pts} Punkte 🏆`), 600);
+    }).catch(()=>{ favAwardRef.current = false; });
+  },[favorites.length, me?.id, dbPointEvents]);
 
   const isFavorite = (vehicleId) => favorites.includes(vehicleId);
   const toggleFavorite = (vehicleId) => {
@@ -12015,8 +12031,9 @@ Regeln:
               const hasBday = !!me?.geburtstag;
               const hasEvent = myParticipations.length>0;
               const steps = [
-                {done:onboardingDone, icon:"🎓", label:"Einführung durchgehen", hint:`${ONBOARDING_STEPS.length} kurze Schritte – jeder bringt Punkte`, pts:ONBOARDING_TOTAL-[...onboardingConfirmed].length*POINTS.onboarding_step, go:openOnboarding},
+                {done:onboardingDone, icon:"🎓", label:"Einführung durchgehen", hint:`${ONBOARDING_STEPS.length} kurze Schritte – jeder bringt Punkte`, pts:ONBOARDING_TOTAL-ONBOARDING_STEPS.filter(x=>onboardingConfirmed.has(x.id)).length*POINTS.onboarding_step, go:openOnboarding},
                 {done:hasVehicle,  icon:"🚗", label:"Fahrzeug anlegen",       hint: justRegistered ? "Heute angelegt = doppelte Punkte!" : "Schaltet QR-Code, Logbuch und Events frei", pts: justRegistered ? POINTS.vehicle_added*POINTS.vehicle_added_registration_bonus_mult : POINTS.vehicle_added, go:()=>setShowAddV(true)},
+                {done:onboardingConfirmed.has("favoriten")||favorites.length>=3, icon:"❤️", label:"3 Favoriten in der Community wählen", hint:`${Math.min(favorites.length,3)}/3 gewählt – Herz bei Fahrzeugen antippen, die dir gefallen`, pts:POINTS.favorites_three, go:()=>setTab("community")},
                 {done:hasBday,     icon:"🎂", label:"Geburtstag hinterlegen", hint:"Nur für den Vorstand sichtbar", pts:POINTS.birthday, go:()=>openEditProfile()},
                 {done:hasEvent,    icon:"🏁", label:"Für ein Event anmelden", hint:"Beim nächsten Termin dabei sein", pts:POINTS.event_confirmed, go:()=>setTab("events")},
               ];
@@ -12134,11 +12151,13 @@ Regeln:
               if(eventFilters.price==="free" && !free) return false;
               if(eventFilters.price==="paid" && free) return false;
             }
+            // Ohne "Vergangen"-Filter: nur heute und Zukunft
+            if(eventFilters.period!=="past" && daysUntil(ev.date) < 0) return false;
             if(eventFilters.period){
               const d = new Date(ev.date);
               if(eventFilters.period==="week" && (d<now||d>weekEnd)) return false;
               if(eventFilters.period==="month" && (d<now||d>monthEnd)) return false;
-              if(eventFilters.period==="past" && d>=now) return false;
+              if(eventFilters.period==="past" && daysUntil(ev.date) >= 0) return false;
             }
             if(eventFilters.onlySpotsLeft){
               const confirmed = (participants[ev.id]||[]).filter(p=>p.status==="confirmed").length;
@@ -12281,9 +12300,14 @@ Regeln:
               );
             })()}
 
+            {/* Hinweis auf vergangene Events (nur in der Standardansicht) */}
+            {eventsView==="list"&&eventFilters.period!=="past"&&filteredEvents.length===0&&(
+              <div style={{padding:"18px",textAlign:"center",color:C.muted,fontSize:15}}>Keine kommenden Veranstaltungen{Object.keys(eventFilters).some(k=>eventFilters[k])?" für diese Filter":""}.</div>
+            )}
             {/* LIST VIEW */}
             {eventsView==="list"&&filteredEvents.sort((a,b)=>eventFilters.period==="past" ? new Date(b.date)-new Date(a.date) : new Date(a.date)-new Date(b.date)).map(ev=>{
               const days=daysUntil(ev.date);
+              const isPastEv = days < 0;
               // Nur eine aktive (nicht selbst zurückgezogene) Anmeldung zählt als "meine Registrierung" —
               // dasselbe Muster wie in EventDetail, damit eine stornierte Anmeldung nicht fälschlich
               // noch als "angemeldet" markiert wird.
@@ -12299,10 +12323,11 @@ Regeln:
               return (
                 <div key={ev.id}
                   style={{background:C.card,borderRadius:14,marginBottom:12,overflow:"hidden",cursor:"pointer",
-                    border:`2px solid ${statusCol}66`}}
+                    border:`2px solid ${isPastEv?C.border:statusCol+"66"}`,
+                    ...(isPastEv?{opacity:.5,filter:"grayscale(1)"}:{})}}
                   onClick={()=>{setViewEv(ev);setScreen("event");}}>
                   {/* Color bar top */}
-                  <div style={{height:4,background:statusCol}}/>
+                  <div style={{height:4,background:isPastEv?C.border:statusCol}}/>
                   <div style={{padding:"14px"}}>
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
                       <div style={{flex:1,minWidth:0}}>
@@ -12329,11 +12354,11 @@ Regeln:
                         <div style={{fontWeight:800,fontSize:17,color:C.white,marginBottom:3}}>{ev.name}</div>
                         <div style={{fontSize:15,color:C.muted}}>{fmtDate(ev.date)} · {ev.location}</div>
                       </div>
-                      <div style={{textAlign:"center",background:days<=0?"#1a1a1a":days<=7?`${C.amber}22`:`${C.border}33`,borderRadius:10,padding:"8px 10px",marginLeft:10,flexShrink:0}}>
-                        <div style={{fontFamily:"'Inter',sans-serif",fontSize:22,fontWeight:900,color:days<=0?C.red:days<=7?C.amber:C.white,lineHeight:1}}>
-                          {days<=0?"Heute":days}
+                      <div style={{textAlign:"center",background:isPastEv?"#1a1a1a":days===0?"#1a1a1a":days<=7?`${C.amber}22`:`${C.border}33`,borderRadius:10,padding:"8px 10px",marginLeft:10,flexShrink:0}}>
+                        <div style={{fontFamily:"'Inter',sans-serif",fontSize:isPastEv?15:22,fontWeight:900,color:isPastEv?C.muted:days===0?C.red:days<=7?C.amber:C.white,lineHeight:1}}>
+                          {isPastEv?"Vorbei":days===0?"Heute":days}
                         </div>
-                        {days>0&&<div style={{fontSize:12,color:C.muted}}>Tage</div>}
+                        {days>0&&<div style={{fontSize:12,color:C.muted}}>{days===1?"Tag":"Tage"}</div>}
                       </div>
                     </div>
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
@@ -12348,6 +12373,21 @@ Regeln:
             })}
 
             {/* CALENDAR VIEW */}
+            {eventsView==="list"&&eventFilters.period!=="past"&&(()=>{
+              const pastN = Object.values(events).filter(ev=>daysUntil(ev.date)<0).length;
+              return pastN>0 ? (
+                <button onClick={()=>setEventFilters(f=>({...f,period:"past"}))}
+                  style={{width:"100%",background:"none",border:`1px dashed ${C.border}`,borderRadius:12,padding:"12px",color:C.muted,fontSize:14,fontWeight:700,cursor:"pointer",marginTop:4,fontFamily:"'Inter',sans-serif"}}>
+                  Vergangene Veranstaltungen anzeigen ({pastN})
+                </button>
+              ) : null;
+            })()}
+            {eventsView==="list"&&eventFilters.period==="past"&&(
+              <button onClick={()=>setEventFilters(f=>({...f,period:""}))}
+                style={{width:"100%",background:"none",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px",color:C.white,fontSize:14,fontWeight:700,cursor:"pointer",marginTop:4,fontFamily:"'Inter',sans-serif"}}>
+                ← Zurück zu kommenden Veranstaltungen
+              </button>
+            )}
             {eventsView==="calendar"&&(()=>{
               const year = calMonth.getFullYear();
               const month = calMonth.getMonth();
@@ -12399,8 +12439,8 @@ Regeln:
                           onClick={()=>{if(dayEvents.length===1){setViewEv(dayEvents[0]);setScreen("event");}}}>
                           <div style={{fontSize:15,fontWeight:isToday(day)?800:400,color:isToday(day)?"#fff":dayEvents.length?C.white:C.muted,textAlign:"center",lineHeight:1.8}}>{day}</div>
                           {dayEvents.map((ev,i)=>(
-                            <div key={ev.id} style={{fontSize:8,fontWeight:700,color:"#fff",
-                              background:hasReg?C.green:C.red,borderRadius:3,padding:"1px 3px",
+                            <div key={ev.id} style={{fontSize:8,fontWeight:700,color:daysUntil(ev.date)<0?"#999":"#fff",
+                              background:daysUntil(ev.date)<0?"#333":hasReg?C.green:C.red,borderRadius:3,padding:"1px 3px",
                               overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginBottom:1}}
                               onClick={e=>{e.stopPropagation();setViewEv(ev);setScreen("event");}}>
                               {ev.name.split(" ")[0]}
@@ -12420,7 +12460,7 @@ Regeln:
                       {eventsThisMonth.map(ev=>{
                         const myReg=(participants[ev.id]||[]).find(p=>p.userId===me?.id);
                         return (
-                          <div key={ev.id} style={{background:C.card,border:`1px solid ${myReg?C.green+"44":C.border}`,borderRadius:12,padding:"13px",marginBottom:8,cursor:"pointer",display:"flex",gap:12,alignItems:"center"}}
+                          <div key={ev.id} style={{background:C.card,border:`1px solid ${myReg?C.green+"44":C.border}`,borderRadius:12,padding:"13px",marginBottom:8,cursor:"pointer",display:"flex",gap:12,alignItems:"center",...(daysUntil(ev.date)<0?{opacity:.5,filter:"grayscale(1)"}:{})}}
                             onClick={()=>{setViewEv(ev);setScreen("event");}}>
                             <div style={{width:44,height:44,borderRadius:10,background:myReg?`${C.green}22`:`${C.red}22`,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",flexShrink:0}}>
                               <div style={{fontSize:16,fontWeight:800,color:myReg?C.green:C.red,lineHeight:1}}>{new Date(ev.date).getDate()}</div>
@@ -14234,6 +14274,10 @@ Regeln:
               {group:"🎁 Geschenke des Clubs", color:"#e879f9", items:[
                 ["🎂","Geburtstag","+"+POINTS.birthday],
                 ["🎉","Runder Geburtstag (= 3 €)","+"+POINTS.birthday_round],
+              ]},
+              {group:"🎓 Einstieg", color:C.gold, items:[
+                ["🎓","Einführung (alle Schritte)","+"+ONBOARDING_TOTAL],
+                ["❤️","3 Favoriten in der Community","+"+POINTS.favorites_three],
               ]},
             ].map(sec=>(
               <div key={sec.group} style={{marginBottom:14}}>
