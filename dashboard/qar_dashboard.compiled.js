@@ -145,6 +145,12 @@
     dd_status: {},
     goals_done: {},
     journal: [{
+      id: "J_20261210",
+      date: "10. Dezember 2026",
+      type: "update",
+      title: "Gesamtprüfung: Tests, Live-Check, Datenbank-Hinweise",
+      text: "✅ Live-Health-Check: 13 Sperren greifen, NEU Chat Ende-zu-Ende live (2 Test-Gäste: anlegen, senden, lesen, gelesen, Fremdzugriff/ungültige Sitzung abgelehnt, löschen) — läuft ab jetzt zweimal täglich mit.\n✅ Server-Tests 54/54 (pcn-data 40, Gast-Sitzung 8, Gesuche 6).\n✅ Oberfläche Demo-Modus Handy + Desktop: alle 5 Tabs, alle 7 Akte-Abschnitte, Zurück-Button — 0 JS-Fehler. Chat und Admin-Konsole ohne direkte Tabellenzugriffe.\n✅ Live-Logs: pcn-data seit Umstellung ohne Fehler; bisher nur Lesezugriffe echter Nutzer (noch keine neue Nachricht seit 03.12.).\n🔧 user_credentials per Fremdschlüssel an users gekoppelt (keine verwaisten Zugangsdaten).\n⚠ Offen: doppelter Index auf threads (Löschen wartet auf Bestätigung), Supabase-Hinweise „Leaked Password Protection“ (betrifft Supabase Auth, aktuell ungenutzt) und charge_sim_flag (anderes Projekt)."
+    }, {
       id: "J_20261203",
       date: "3. Dezember 2026",
       type: "milestone",
@@ -717,7 +723,7 @@
     id: "T2",
     cat: "RLS",
     sev: "critical",
-    finding: "BEWUSSTE SCHULD: Policies nutzen USING(true) — die DB vertraut der App-Schicht. Okt 2026 gesperrt: Passwort-Hashes (→ user_credentials), Notfallprofile/-kontakte (Gesundheitsdaten), workshop_signup_requests, Unfallmeldungen, Mängelliste (vehicle_findings), Reparatur-Briefings, Medien-Buckets. Weiterhin offen les- und schreibbar: vehicles, logbook, messages/threads, events, vehicle_transfers (inkl. Übertragungscodes), users-Profile, dashboard_state. Admin- und Club-Code im öffentlichen Quelltext. Echte Absicherung erst mit Supabase Auth.",
+    finding: "BEWUSSTE SCHULD: Policies nutzen USING(true) — die DB vertraut der App-Schicht. Gesperrt (nur über Server-Funktionen): Passwort-Hashes, Notfallprofile, Unfallmeldungen, Mängel, Reparatur-Briefings, Medien, Logbuch, Dokumente, Werkstatt-Zugang, CRM, Gesuche und seit 03.12.2026 Chats (threads/messages/reactions). Weiterhin offen les-/schreibbar: users-Profile (inkl. E-Mail), vehicles, vehicle_transfers (Übertragungscodes), events, participants, point_events, reminders, vehicle_scan_locations, live_groups, dashboard_state u. a. Plan: Welle A (users, vehicle_transfers) → B → C, Voraussetzung für Creator-Konten.",
     status: "progress"
   }, {
     id: "T3",
