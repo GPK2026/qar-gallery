@@ -1181,6 +1181,9 @@ const DEF_PRIVACY = {
   // bestehende Nutzer nichts Unerwartetes ändert. Bewusst EIN Schalter für
   // alle Status-Typen, nicht nur für den Verkaufsstatus.
   pub_status:true,
+  // Anonyme Nachricht über die App — Kernfunktion des QR-Codes, Standard: AN
+  // (keine personenbezogenen Daten des Halters werden sichtbar).
+  pub_message:true,
 };
 
 // ─── QR Code (Real, scannable — uses bundled qrcode.js library) ──────────────
@@ -8163,10 +8166,13 @@ Regeln:
               </button>
             )}
 
-            {/* CHAT — always visible for visitors (non-owners), opens anonymous chat */}
-            {(!me||(v.owner!==me.email&&v.userId!==me.id))&&(
+            {/* CHAT — anonyme Nachricht an den Halter (Schalter "pub_message", Standard AN).
+                 Der Eigentümer sieht den Knopf in der Vorschau ebenfalls — so wie Besucher. */}
+            {priv.pub_message!==false&&(
               <button
-                onClick={()=>{ if(me){ startContact(v.id); } else { setContactAuthMode("guest"); setShowContactAuth(v.id); }}}
+                onClick={()=>{
+                  if(me && (v.owner===me.email||v.userId===me.id)){ toast_("Vorschau: So sehen Besucher den Knopf — an dein eigenes Fahrzeug kannst du nicht schreiben."); return; }
+                  if(me){ startContact(v.id); } else { setContactAuthMode("guest"); setShowContactAuth(v.id); }}}
                 style={{display:"flex",alignItems:"center",gap:12,background:C.red,border:"none",
                   borderRadius:12,padding:"14px 16px",cursor:"pointer",fontFamily:"'Inter',sans-serif",color:"#fff",width:"100%",marginBottom:10}}>
                 <div style={{width:40,height:40,borderRadius:"50%",background:"rgba(255,255,255,.2)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>💬</div>
@@ -8182,7 +8188,7 @@ Regeln:
             )}
 
             {/* INFO BOX — explains the anonymous messaging system */}
-            {(!me||(v.owner!==me.email&&v.userId!==me.id))&&(
+            {priv.pub_message!==false&&(
               <div style={{background:"rgba(255,255,255,.05)",border:"1px solid rgba(255,255,255,.1)",borderRadius:10,padding:"11px 13px",display:"flex",gap:10,alignItems:"flex-start"}}>
                 <span style={{fontSize:16,flexShrink:0,marginTop:1}}>🔒</span>
                 <div style={{fontSize:14,color:"#888",lineHeight:1.6}}>
@@ -9680,6 +9686,7 @@ Regeln:
                   [priv.pub_gallery!==false,"📸 Fotos"],
                   [priv.pub_events,"🏁 Events"],
                   [priv.pub_logbook,"📋 Logbuch"],
+                  [priv.pub_message!==false,"💬 Nachricht"],
                   [priv.pub_phone,"📞 Telefon"],
                   [priv.pub_ice,"✚ Notfall (ICE)"],
                   [priv.kennzeichen!==false,"🔑 Kennzeichen"],
@@ -9701,7 +9708,7 @@ Regeln:
                 ["Basis",[["kennzeichen","Kennzeichen"],["farbe","Farbe"],["kraftstoff","Kraftstoff"],["getriebe","Getriebe"],["baujahr","Baujahr"]]],
                 ["Details",[["kilometerstand","Kilometerstand"],["tuev_faelligkeit","TÜV-Datum"],["zustand","Zustand"],["marktwert","Marktwert"],["besonderheiten","Besonderheiten ✨"]]],
                 ["Abschnitte",[["pub_gallery","Fotogalerie 📸"],["pub_events","Veranstaltungsteilnahmen"],["pub_logbook","Service-Logbuch"],["pub_status","Live-Status (auch \"Zu verkaufen\") ⚡"]]],
-                ["Kontakt",[["pub_phone","Telefonnummer (Direktanruf)"]]],
+                ["Kontakt",[["pub_message","Nachricht senden (anonym über die App) 💬"],["pub_phone","Telefonnummer (Direktanruf)"]]],
                 ["Notfall",[["pub_ice","ICE-Button am Fahrzeug ✚"]]],
               ].map(([group,fields])=>(
                 <div key={group} style={{marginBottom:14}}>
