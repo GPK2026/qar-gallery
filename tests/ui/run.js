@@ -100,7 +100,7 @@ async function demoTour(browser, base, vp, name) {
   await p.waitForTimeout(400);
   await p.locator("text=Tripmaster (Rallye) >> visible=true").first().click().catch(() => {});
   await p.waitForTimeout(600);
-  ok(await p.locator("text=ZWISCHEN NULL >> visible=true").count() > 0 && await p.locator("text=Schnitt vorgeben >> visible=true").count() > 0, `${name}: Tripmaster öffnet (Zähler + Schnitt)`);
+  ok(await p.locator("text=ZWISCHEN NULL >> visible=true").count() > 0 && await p.locator("text=Schnitt vorgeben >> visible=true").count() > 0 && await p.locator("text=Soll-km eingeben >> visible=true").count() > 0, `${name}: Tripmaster öffnet (Zähler, Schnitt, Soll-km)`);
   ok(errs.length === 0, `${name}: keine JS-Fehler${errs.length ? " — " + errs.slice(0, 3).join(" | ") : ""}`);
   if (failed) await p.screenshot({ path: path.join(OUT, `demo_${name}.png`) }).catch(() => {});
   await p.close();

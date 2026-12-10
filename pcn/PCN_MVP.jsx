@@ -2830,15 +2830,54 @@ function tmApply(tm, rawM, nowMs){
   return n;
 }
 // Soll-Ist einer Gleichmäßigkeitsprüfung: + = zu früh (voraus), − = zu spät.
-function glpState(glp, nowMs){
-  if(!glp || !(glp.target > 0)) return null;
-  const elapsed = (nowMs - glp.startT)/1000;
-  if(elapsed < 0) return {armed:true, countdown:-elapsed};
-  const v = glp.target/3.6;
-  const sollM = v*elapsed, istM = glp.distM||0;
-  const diffM = istM - sollM;
-  return {armed:false, elapsed, sollM, istM, diffM, diffS: diffM/v, avgKmh: elapsed>5 ? istM/elapsed*3.6 : null};
+// Schnittwechsel: segs = [{fromM:0, target}, {fromM:3200, target:42}, …] (Meter ab GLP-Start)
+const glpSegs = (glp) => (Array.isArray(glp?.segs) && glp.segs.length ? glp.segs : (glp?.target>0 ? [{fromM:0, target:glp.target}] : []))
+  .filter(x=>x.target>0).sort((a,b)=>a.fromM-b.fromM);
+// Sollzeit (s) für eine gefahrene Strecke m
+function glpSollTime(segs, m){
+  let t = 0;
+  for(let i=0;i<segs.length;i++){
+    const a = segs[i].fromM, b = i+1<segs.length ? segs[i+1].fromM : Infinity;
+    if(m <= a) break;
+    t += (Math.min(m,b)-a)/(segs[i].target/3.6);
+  }
+  return t;
 }
+// Sollstrecke (m) nach t Sekunden
+function glpSollDist(segs, t){
+  let left = t;
+  for(let i=0;i<segs.length;i++){
+    const a = segs[i].fromM, b = i+1<segs.length ? segs[i+1].fromM : Infinity, v = segs[i].target/3.6;
+    const segT = (b-a)/v;
+    if(left <= segT) return a + left*v;
+    left -= segT;
+  }
+  return 0;
+}
+// Soll-Ist einer Gleichmäßigkeitsprüfung: + = zu früh (voraus), − = zu spät.
+function glpState(glp, nowMs){
+  const segs = glpSegs(glp);
+  if(!glp || !segs.length) return null;
+  const elapsed = (nowMs - glp.startT)/1000;
+  if(elapsed < 0) return {armed:true, countdown:-elapsed, target:segs[0].target};
+  const istM = glp.distM||0;
+  const sollM = glpSollDist(segs, elapsed);
+  let idx = 0; segs.forEach((x,i)=>{ if(istM >= x.fromM) idx = i; });
+  const next = segs[idx+1] || null;
+  return {armed:false, elapsed, sollM, istM, diffM: istM - sollM, diffS: glpSollTime(segs, istM) - elapsed,
+    target: segs[idx].target, next: next ? {target:next.target, atM:next.fromM, inM:next.fromM-istM} : null,
+    avgKmh: elapsed>5 ? istM/elapsed*3.6 : null};
+}
+// Soll-km-Liste: "12,35 Abzweig links" je Zeile → [{m, note}]
+function parseRoadbook(text){
+  return String(text||"").split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
+    const mt = l.match(/^(\d+(?:[.,]\d+)?)\s*(?:km)?\s*[-–:]?\s*(.*)$/i);
+    if(!mt) return null;
+    const km = parseFloat(mt[1].replace(",","."));
+    return Number.isFinite(km) && km>=0 && km<10000 ? {m:Math.round(km*1000), note:mt[2].slice(0,80)} : null;
+  }).filter(Boolean).sort((a,b)=>a.m-b.m).slice(0,500);
+}
+const TM_BOOK_KEY = (vid) => "pcn_tm_book_" + vid;
 
 function Tripmaster({vehicle, isDemo, onClose, onSave}){
   const vid = vehicle?.id;
@@ -2853,6 +2892,10 @@ function Tripmaster({vehicle, isDemo, onClose, onSave}){
   const [err, setErr] = useState("");
   const [panel, setPanel] = useState(null);          // null | "glp" | "calib" | "end"
   const [glpTarget, setGlpTarget] = useState(()=>tm.glp?.target ? String(tm.glp.target).replace(".",",") : "");
+  const [glpChanges, setGlpChanges] = useState(()=>glpSegs(tm.glp).slice(1).map(x=>({km:String(x.fromM/1000).replace(".",","), kmh:String(x.target).replace(".",",")})));
+  const [book, setBook] = useState(()=>{ try{ const b0 = JSON.parse(localStorage.getItem(TM_BOOK_KEY(vid))||"null"); return Array.isArray(b0) ? b0 : []; }catch(e){ return []; } });
+  const [bookText, setBookText] = useState("");
+  const [lastSync, setLastSync] = useState(null);
   const [calibOfficial, setCalibOfficial] = useState("");
   const [factorInput, setFactorInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2884,14 +2927,44 @@ function Tripmaster({vehicle, isDemo, onClose, onSave}){
   const nudge = (m) => update(t => ({...t, total:Math.max(0,t.total+m), inter:Math.max(0,t.inter+m), ...(t.glp && now>=t.glp.startT ? {glp:{...t.glp, distM:Math.max(0,(t.glp.distM||0)+m)}} : {})}));
   const resetInter = () => update(t => ({...t, inter:0, interT:Date.now()}));
   const parseNum = (v) => { const n = parseFloat(String(v||"").replace(/\./g,"").replace(",",".")); return Number.isFinite(n) ? n : null; };
-  const startGlp = (atMinute) => {
+  const buildSegs = () => {
     const target = parseNum(glpTarget);
-    if(!(target >= 5 && target <= 200)){ setErr("Schnitt zwischen 5 und 200 km/h eingeben."); return; }
-    setErr("");
+    if(!(target >= 5 && target <= 200)){ setErr("Schnitt zwischen 5 und 200 km/h eingeben."); return null; }
+    const segs = [{fromM:0, target}];
+    for(const c of glpChanges){
+      if(!String(c.km).trim() && !String(c.kmh).trim()) continue;
+      const km = parseFloat(String(c.km).replace(",",".")), v = parseNum(c.kmh);
+      if(!(km > 0) || !(v >= 5 && v <= 200)){ setErr("Schnittwechsel: km > 0 und Schnitt 5–200 km/h eintragen."); return null; }
+      segs.push({fromM:Math.round(km*1000), target:v});
+    }
+    segs.sort((a,b)=>a.fromM-b.fromM);
+    if(new Set(segs.map(x=>x.fromM)).size !== segs.length){ setErr("Zwei Schnittwechsel am selben km."); return null; }
+    setErr(""); return segs;
+  };
+  const startGlp = (atMinute) => {
+    const segs = buildSegs(); if(!segs) return;
     let startT = Date.now();
     if(atMinute){ const d = new Date(); d.setSeconds(0,0); startT = d.getTime()+60000; }
-    update(t => ({...t, glp:{target, startT, distM:0}}));
+    update(t => ({...t, glp:{target:segs[0].target, segs, startT, distM:0}}));
     setPanel(null);
+  };
+  const applySegs = () => {   // laufende Prüfung: Schnitte ändern, Zeit und Strecke bleiben
+    const segs = buildSegs(); if(!segs) return;
+    update(t => t.glp ? ({...t, glp:{...t.glp, target:segs[0].target, segs}}) : t);
+    setPanel(null);
+  };
+  // Bordbuch: nächster/letzter Punkt und Abgleich (Gesamt auf Soll-km setzen)
+  const saveBook = (b) => { setBook(b); try{ localStorage.setItem(TM_BOOK_KEY(vid), JSON.stringify(b)); }catch(e){} };
+  const nextIdx = book.findIndex(x => x.m > tm.total + 20);
+  const nextPt = nextIdx>=0 ? book[nextIdx] : null;
+  const prevPt = nextIdx>0 ? book[nextIdx-1] : (nextIdx<0 && book.length ? book[book.length-1] : null);
+  const nearPt = book.length ? book.reduce((a,x)=>Math.abs(x.m-tm.total)<Math.abs(a.m-tm.total)?x:a, book[0]) : null;
+  const syncTo = (pt) => {
+    if(!pt) return;
+    const d = pt.m - tm.total;
+    if(Math.abs(d) > 1000 && !window.confirm(`Abweichung ${fmtTm(Math.abs(d))} km — trotzdem auf ${fmtTm(pt.m)} km setzen?`)) return;
+    update(t => ({...t, total:pt.m, inter:Math.max(0,t.inter+d), ...(t.glp && now>=t.glp.startT ? {glp:{...t.glp, distM:Math.max(0,(t.glp.distM||0)+d)}} : {})}));
+    setLastSync({m:pt.m, d});
   };
   const saveFactor = (f) => { try{ localStorage.setItem(TM_FACTOR_KEY(vid), String(f)); }catch(e){} update(t => ({...t, factor:f})); };
   const finishCalib = () => {
@@ -2970,12 +3043,12 @@ function Tripmaster({vehicle, isDemo, onClose, onSave}){
             <button className="btn ghost" style={{padding:"8px 14px"}} onClick={()=>setPanel("glp")}>Schnitt vorgeben</button>
           </div>}
           {g && g.armed && <div style={{textAlign:"center"}}>
-            <div style={label}>GLP · {String(tm.glp.target).replace(".",",")} km/h · START IN</div>
+            <div style={label}>GLP · {String(g.target).replace(".",",")} km/h · START IN</div>
             <div style={{...mono,fontSize:48}}>{Math.ceil(g.countdown)} s</div>
             <button className="btn ghost" style={{padding:"6px 12px"}} onClick={()=>update(t=>({...t,glp:null}))}>Abbrechen</button>
           </div>}
           {g && !g.armed && <>
-            <div style={{display:"flex",justifyContent:"space-between"}}><span style={label}>GLP · SOLL {String(tm.glp.target).replace(".",",")} km/h</span><span style={{...mono,fontSize:14,color:C.muted}}>{fmtDur(g.elapsed)}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between"}}><span style={label}>GLP · SOLL {String(g.target).replace(".",",")} km/h</span><span style={{...mono,fontSize:14,color:C.muted}}>{fmtDur(g.elapsed)}</span></div>
             <div style={{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap"}}>
               <div style={{...mono,fontSize:"clamp(36px,11vw,64px)",color:Math.abs(g.diffS)<=1?C.green:g.diffS>0?C.amber:C.red}}>
                 {g.diffS>=0?"+":"−"}{Math.abs(g.diffS).toLocaleString("de-DE",{minimumFractionDigits:1,maximumFractionDigits:1})} s
@@ -2986,11 +3059,40 @@ function Tripmaster({vehicle, isDemo, onClose, onSave}){
               <span>Soll {fmtTm(g.sollM)} km</span><span>Ist {fmtTm(g.istM)} km</span><span>{g.diffM>=0?"+":"−"}{Math.round(Math.abs(g.diffM))} m</span>
               {g.avgKmh!=null && <span>Ø {g.avgKmh.toLocaleString("de-DE",{maximumFractionDigits:1})} km/h</span>}
             </div>
+            {g.next && <div style={{marginTop:6,fontSize:14,fontWeight:800,color:g.next.inM<=200?C.gold:C.white}}>
+              ⤳ Schnittwechsel bei {fmtTm(g.next.atM)} km auf {String(g.next.target).replace(".",",")} km/h · noch {g.next.inM<1000?Math.round(g.next.inM)+" m":fmtTm(g.next.inM)+" km"}
+            </div>}
             <div style={{display:"flex",gap:8,marginTop:8}}>
-              <button className="btn ghost" style={{flex:1,padding:"8px"}} onClick={()=>setPanel("glp")}>Neuer Schnitt</button>
+              <button className="btn ghost" style={{flex:1,padding:"8px"}} onClick={()=>setPanel("glp")}>Schnitte ändern</button>
               <button className="btn ghost" style={{flex:1,padding:"8px"}} onClick={()=>update(t=>({...t,glp:null}))}>GLP beenden</button>
             </div>
           </>}
+        </div>
+
+        {/* Bordbuch / Soll-km-Liste */}
+        <div style={{...card,marginTop:8}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span style={label}>SOLL-KM · BORDBUCH{book.length?` · ${nextIdx<0?book.length:nextIdx}/${book.length}`:""}</span>
+            <button className="btn ghost" style={{padding:"6px 12px"}} onClick={()=>{setBookText(book.map(x=>`${fmtTm(x.m)} ${x.note}`.trim()).join("\n"));setPanel("book");}}>{book.length?"Liste":"Soll-km eingeben"}</button>
+          </div>
+          {nextPt && (()=>{ const rem = nextPt.m - tm.total; return (
+            <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",gap:10,marginTop:4}}>
+              <div style={{minWidth:0}}>
+                <div style={{...mono,fontSize:"clamp(30px,9vw,48px)",color:rem<=100?C.gold:C.white}}>{fmtTm(nextPt.m)}</div>
+                <div style={{fontSize:15,color:C.white,fontWeight:700,overflow:"hidden",textOverflow:"ellipsis"}}>{nextPt.note||"—"}</div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{...mono,fontSize:"clamp(24px,7vw,36px)",color:rem<=100?C.gold:C.white}}>{rem<1000?Math.round(rem)+" m":fmtTm(rem)}</div>
+                <div style={{fontSize:12,color:C.muted}}>noch</div>
+              </div>
+            </div>); })()}
+          {book.length>0 && !nextPt && <div style={{fontSize:14,color:C.green,marginTop:6,fontWeight:700}}>🏁 Letzter Punkt erreicht</div>}
+          {book[nextIdx+1] && <div style={{fontSize:13,color:C.muted,marginTop:4}}>danach {fmtTm(book[nextIdx+1].m)} {book[nextIdx+1].note}</div>}
+          {nearPt && Math.abs(nearPt.m - tm.total) <= 300 && Math.abs(nearPt.m - tm.total) >= 5 && (
+            <button style={{...btn("#1b1b1b"),width:"100%",marginTop:8,minHeight:48,fontSize:15}} onClick={()=>syncTo(nearPt)}>
+              ✓ Abgleich: Gesamt auf {fmtTm(nearPt.m)} km setzen ({nearPt.m-tm.total>=0?"+":"−"}{Math.round(Math.abs(nearPt.m-tm.total))} m)
+            </button>)}
+          {lastSync && <div style={{fontSize:12,color:C.muted,marginTop:4}}>Letzter Abgleich bei {fmtTm(lastSync.m)} km: {lastSync.d>=0?"+":"−"}{Math.round(Math.abs(lastSync.d))} m korrigiert{Math.abs(lastSync.d)>30?" — evtl. neu eichen":""}</div>}
         </div>
 
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:10,fontSize:13,color:C.muted}}>
@@ -3006,12 +3108,40 @@ function Tripmaster({vehicle, isDemo, onClose, onSave}){
             {panel==="glp" && (<>
               <div style={{...mono,fontSize:20,marginBottom:6}}>⏱️ Schnitt / Gleichmäßigkeitsprüfung</div>
               <div style={{fontSize:13,color:C.muted,marginBottom:12,lineHeight:1.5}}>Vorgegebenen Schnitt eingeben. Die Anzeige zeigt dann laufend, ob ihr vor (+) oder hinter (−) der Sollzeit liegt.</div>
-              <input className="inp" inputMode="decimal" placeholder="z. B. 48,5 km/h" value={glpTarget} onChange={e=>setGlpTarget(e.target.value.replace(/[^0-9,\.]/g,""))} style={{fontSize:22,marginBottom:12}}/>
-              <div style={{display:"flex",gap:8}}>
-                <button className="btn" style={{flex:1}} onClick={()=>startGlp(false)}>Start jetzt</button>
-                <button className="btn ghost" style={{flex:1}} onClick={()=>startGlp(true)}>Start volle Minute</button>
-              </div>
+              <div style={{fontSize:13,fontWeight:700,color:C.muted,marginBottom:4}}>Schnitt ab Start</div>
+              <input className="inp" inputMode="decimal" placeholder="z. B. 48,5 km/h" value={glpTarget} onChange={e=>setGlpTarget(e.target.value.replace(/[^0-9,\.]/g,""))} style={{fontSize:22,marginBottom:10}}/>
+              {glpChanges.length>0 && <div style={{fontSize:13,fontWeight:700,color:C.muted,marginBottom:4}}>Schnittwechsel (km ab Start der Prüfung)</div>}
+              {glpChanges.map((c,i)=>(
+                <div key={i} style={{display:"flex",gap:6,marginBottom:6,alignItems:"center"}}>
+                  <span style={{fontSize:13,color:C.muted}}>ab</span>
+                  <input className="inp" inputMode="decimal" placeholder="km, z. B. 3,20" value={c.km} style={{flex:1}}
+                    onChange={e=>{const v=e.target.value.replace(/[^0-9,\.]/g,""); setGlpChanges(p=>p.map((x,j)=>j===i?{...x,km:v}:x));}}/>
+                  <input className="inp" inputMode="decimal" placeholder="km/h" value={c.kmh} style={{flex:1}}
+                    onChange={e=>{const v=e.target.value.replace(/[^0-9,\.]/g,""); setGlpChanges(p=>p.map((x,j)=>j===i?{...x,kmh:v}:x));}}/>
+                  <button onClick={()=>setGlpChanges(p=>p.filter((_,j)=>j!==i))} style={{background:"none",border:"none",color:"#888",fontSize:20,cursor:"pointer"}}>✕</button>
+                </div>
+              ))}
+              <button className="btn ghost" style={{width:"100%",marginBottom:12}} onClick={()=>setGlpChanges(p=>[...p,{km:"",kmh:""}])}>+ Schnittwechsel</button>
+              {tm.glp
+                ? <div style={{display:"flex",gap:8}}>
+                    <button className="btn" style={{flex:1}} onClick={applySegs}>Übernehmen</button>
+                    <button className="btn ghost" style={{flex:1}} onClick={()=>startGlp(false)}>Neu starten</button>
+                  </div>
+                : <div style={{display:"flex",gap:8}}>
+                    <button className="btn" style={{flex:1}} onClick={()=>startGlp(false)}>Start jetzt</button>
+                    <button className="btn ghost" style={{flex:1}} onClick={()=>startGlp(true)}>Start volle Minute</button>
+                  </div>}
               {err && <div style={{fontSize:13,color:C.red,marginTop:8}}>{err}</div>}
+            </>)}
+            {panel==="book" && (<>
+              <div style={{...mono,fontSize:20,marginBottom:6}}>📋 Soll-km-Liste (Bordbuch)</div>
+              <div style={{fontSize:13,color:C.muted,marginBottom:10,lineHeight:1.5}}>Eine Zeile pro Punkt: Gesamt-km laut Bordbuch, dann optional eine Notiz. Beispiel:<br/><span style={{fontFamily:"monospace",color:C.white}}>0,00 Start ZK 1<br/>2,35 Kreisel 3. Ausfahrt<br/>5,80 Abzw. links Richtung Mayen</span></div>
+              <textarea className="inp" rows={9} value={bookText} onChange={e=>setBookText(e.target.value)} placeholder={"0,00 Start\n2,35 Kreisel 3. Ausfahrt"} style={{fontFamily:"monospace",fontSize:15,marginBottom:6,resize:"vertical"}}/>
+              <div style={{fontSize:12,color:C.muted,marginBottom:10}}>{parseRoadbook(bookText).length} Punkte erkannt · bleibt für dieses Fahrzeug gespeichert</div>
+              <div style={{display:"flex",gap:8}}>
+                <button className="btn" style={{flex:1}} onClick={()=>{saveBook(parseRoadbook(bookText));setPanel(null);}}>Speichern</button>
+                <button className="btn ghost" style={{flex:1}} onClick={()=>{if(window.confirm("Soll-km-Liste löschen?")){saveBook([]);setBookText("");setPanel(null);}}}>Liste löschen</button>
+              </div>
             </>)}
             {panel==="calib" && (<>
               <div style={{...mono,fontSize:20,marginBottom:6}}>📏 Eichen</div>

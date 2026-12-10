@@ -84,6 +84,13 @@ const INITIAL={
   dd_status:{},goals_done:{},
   journal:[
     {
+      id:"J_20261210d",
+      date:"10. Dezember 2026",
+      type:"update",
+      title:"Tripmaster: Schnittwechsel und Soll-km-Liste",
+      text:"⏱️ Schnittwechsel innerhalb einer Prüfung: Schnitt ab Start plus beliebig viele Wechsel (ab km X auf Y km/h). Die Sollzeit wird abschnittsweise gerechnet; Hinweis „Schnittwechsel bei … noch … m“. Schnitte lassen sich während der Prüfung ändern, ohne dass Zeit und Strecke verloren gehen.\n📋 Soll-km-Liste (Bordbuch): eine Zeile pro Punkt („2,35 Kreisel 3. Ausfahrt“). Anzeige nächster Punkt mit Restmeter und danach folgendem Punkt. Abgleich-Knopf in der Nähe eines Punktes setzt Gesamt/Zwischen/GLP auf den Soll-km; zeigt die Korrektur und empfiehlt ggf. neu zu eichen. Liste bleibt je Fahrzeug gespeichert.\n🧪 Simuliert: 180 → 90 km/h bei 0,30 km, Abweichung bleibt konsistent; Abgleich −50 m korrekt übernommen.",
+    },
+    {
       id:"J_20261210c",
       date:"10. Dezember 2026",
       type:"milestone",
