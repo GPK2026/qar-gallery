@@ -145,6 +145,12 @@
     dd_status: {},
     goals_done: {},
     journal: [{
+      id: "J_20261210e",
+      date: "10. Dezember 2026",
+      type: "update",
+      title: "Feinschliff nach Test am Handy: Fahrten oben, ICE, Favoriten, Events, Club-Kanal",
+      text: "✅ Fahrten-Abschnitt ganz oben in der Akte (vor QR-Code & Aktionen), doppelter roter GO-Knopf entfernt.\n✅ Notfallprofile (ICE) oben im Notfall-Abschnitt, mit ICE-Zeichen und rotem „Notfallprofil anlegen“; Profile laden automatisch; nur Eigentümer.\n✅ Onboarding: „3 Favoriten in der Community wählen“ (+150, einmalig).\n✅ Events: nur heute/Zukunft in der Liste; Vergangene separat, grau mit „Vorbei“ (vorher fälschlich „Heute“).\n✅ Club-Kanal: jedes Mitglied hakt Nachrichten persönlich als gelesen ab (Vorstand +25, Mitglieder +5, auch „Alle abhaken“); roter Punkt/Zähler richtet sich danach. Nur Nachrichten der letzten 14 Tage. DB: point_events um Typ club_read erweitert."
+    }, {
       id: "J_20261210d",
       date: "10. Dezember 2026",
       type: "update",

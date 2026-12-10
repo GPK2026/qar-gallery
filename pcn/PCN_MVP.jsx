@@ -1591,6 +1591,8 @@ const POINTS = {
   // ── Einführung nach der Registrierung ──
   onboarding_step:   50,   // je bestätigter Erklär-Schritt ("Verstanden")
   onboarding_done:  150,   // Bonus für die komplette Einführung
+  club_read:         25,   // Vorstands-Nachricht im Club-Kanal als gelesen abgehakt
+  club_read_member:   5,   // Mitglieder-Nachricht im Club-Kanal als gelesen abgehakt
   favorites_three:  150,   // 3 Favoriten aus der Community gewählt (einmalig;
                            // point_events "onboarding", ref_id "favoriten")
 };
@@ -2022,7 +2024,7 @@ function EventDetail({ev, me, myVehicles, vehicles, participants, onBack, onJoin
   );
 }
 
-function ChatScreen({thread, me, allUsers, vehicles, onBack, onSend, onMarkRead, onViewVehicle, onUpgrade, onDeleteMessage, onDeleteThread, onConfirmScan, reactions, onReact, bgTheme}) {
+function ChatScreen({thread, me, allUsers, vehicles, onBack, onSend, onMarkRead, onViewVehicle, onUpgrade, onDeleteMessage, onDeleteThread, onConfirmScan, reactions, onReact, bgTheme, clubAcks, onAckClub, clubMsgNeedsAck, clubMsgPoints}) {
   const [msg, setMsg] = useState("");
   const [selectedMsg, setSelectedMsg] = useState(null); // for delete menu / reaction picker
   const endRef = useRef(null);
@@ -2227,6 +2229,15 @@ function ChatScreen({thread, me, allUsers, vehicles, onBack, onSend, onMarkRead,
                   )}
                 </div>
               </div>
+              {/* Club-Kanal: als gelesen abhaken (persönlich, gibt Punkte) */}
+              {isClubChannel&&onAckClub&&clubMsgNeedsAck&&clubMsgNeedsAck(m)&&(
+                clubAcks?.has(String(m.id))
+                  ? <div style={{fontSize:12,color:C.green,marginTop:3,paddingLeft:6,fontWeight:700}}>✓ gelesen</div>
+                  : <button onClick={()=>onAckClub([m])}
+                      style={{marginTop:4,marginLeft:4,background:"none",border:`1px solid ${C.green}88`,borderRadius:99,padding:"4px 12px",color:C.green,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+                      ✓ Gelesen · +{clubMsgPoints?clubMsgPoints(m):POINTS.club_read}
+                    </button>
+              )}
               {/* Reaktionen — kleine Badges unterhalb der Blase, wie bei WhatsApp */}
               {reactions?.[m.id]?.length>0&&(
                 <div style={{display:"flex",gap:4,marginTop:-8,marginBottom:6,
@@ -2254,6 +2265,21 @@ function ChatScreen({thread, me, allUsers, vehicles, onBack, onSend, onMarkRead,
         })}
         <div ref={endRef}/>
       </div>
+
+      {/* ── Club-Kanal: alle offenen Nachrichten auf einmal abhaken ── */}
+      {isClubChannel&&onAckClub&&clubMsgNeedsAck&&(()=>{
+        const open = (thread.messages||[]).filter(m=>clubMsgNeedsAck(m)&&!clubAcks?.has(String(m.id)));
+        if(open.length<2) return null;
+        const pts = open.reduce((a,m)=>a+(clubMsgPoints?clubMsgPoints(m):0),0);
+        return (
+          <div style={{padding:"8px 12px",borderTop:`1px solid ${C.border}`,background:C.dark}}>
+            <button onClick={()=>onAckClub(open)}
+              style={{width:"100%",background:`${C.green}22`,border:`1px solid ${C.green}88`,borderRadius:10,padding:"10px",color:C.green,fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+              ✓ Alle {open.length} als gelesen abhaken · +{pts}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* ── Springen-Button — erscheint nur wenn man oben liest ── */}
       {!atBottom&&(
@@ -3966,9 +3992,20 @@ function PCNInner() {
   const myReminders = reminders.filter(r=>!r.done).sort((a,b)=>new Date(a.date)-new Date(b.date));
   const myParticipations = Object.values(participants).flat().filter(p=>p.userId===me?.id);
   const myThreads = Object.values(threads).filter(t=>(t.participants||[]).includes(me?.id) && !deletedThreadIds.includes(t.id));
+  const [dbPointEvents, setDbPointEvents] = useState([]);
+  const clubAcks = new Set(dbPointEvents.filter(e=>e.eventType==="club_read").map(e=>String(e.refId)));
+  // Nur Nachrichten der letzten 14 Tage — sonst stünde beim Start der ganze alte Verlauf als ungelesen da
+  const clubMsgNeedsAck = (m) => {
+    if(!m || m.from===me?.id || (m.isSystem && m.from!==ADMIN_UUID) || String(m.id||"").startsWith("tmp")) return false;
+    const ts = m.created_at || m.createdAt; if(ts && Date.now()-new Date(ts).getTime() > 14*864e5) return false;
+    return true;
+  };
+  const clubMsgPoints = (m) => (m.from===ADMIN_UUID || allUsers[m.from]?.isAdmin || allUsers[m.from]?.is_admin) ? POINTS.club_read : POINTS.club_read_member;
   // Ungelesene Chats — Admin-Nachrichten sind isSystem, müssen aber zählen
   const unreadCount = myThreads.filter(t =>
-    t.messages.some(m => m.from!==me?.id && !m.read && (!m.isSystem || m.from===ADMIN_UUID))
+    (t.id===CLUB_CHANNEL_ID || t.isGroup)
+      ? t.messages.some(m => clubMsgNeedsAck(m) && !clubAcks.has(String(m.id)))
+      : t.messages.some(m => m.from!==me?.id && !m.read && (!m.isSystem || m.from===ADMIN_UUID))
   ).length;
 
   // Ungelesene News/Newsletter — sonst merkt niemand, dass etwas da ist
@@ -4016,13 +4053,30 @@ function PCNInner() {
 
   // Punkte-Berechnung: Basis-Aktivitäten + Events
   // ── View/Scan points — serverseitig in point_events, ersetzt localStorage ──
-  const [dbPointEvents, setDbPointEvents] = useState([]);
   // ── Geführte Einführung ──
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingIdx, setOnboardingIdx] = useState(0);
   const [onboardingBusy, setOnboardingBusy] = useState(false);
   const onboardingConfirmed = new Set(dbPointEvents.filter(e=>e.eventType==="onboarding").map(e=>String(e.refId)));
   const onboardingDone = onboardingConfirmed.has("done");
+  // Club-Kanal: jedes Mitglied hakt Nachrichten selbst als gelesen ab (point_events "club_read", ref_id = Nachrichten-ID)
+  const ackClubMessages = async (msgs) => {
+    const todo = (msgs||[]).filter(m=>clubMsgNeedsAck(m) && !clubAcks.has(String(m.id)));
+    if(!todo.length) return;
+    let total = 0; const added = [];
+    for(const m of todo){
+      const pts = clubMsgPoints(m);
+      if(me?.id && !isDemo){
+        const res = await window.PCN_DB?.pointEvents.record(me.id, "club_read", m.id, pts).catch(e=>({error:e?.message}));
+        if(res?.error && !res?.alreadyRecorded) continue;
+        if(res?.alreadyRecorded){ added.push({eventType:"club_read", refId:String(m.id), points:pts}); continue; }
+      }
+      total += pts; added.push({eventType:"club_read", refId:String(m.id), points:pts});
+    }
+    if(!added.length){ toast_("Konnte nicht gespeichert werden — bitte erneut versuchen","err"); return; }
+    setDbPointEvents(prev=>{ const have = new Set(prev.filter(e=>e.eventType==="club_read").map(e=>String(e.refId))); return [...prev, ...added.filter(a=>!have.has(a.refId))]; });
+    if(total>0) toast_(`✓ Gelesen · +${total} Punkte 🏆`);
+  };
   const confirmOnboarding = async (refId, pts) => {
     if(onboardingConfirmed.has(refId)) return true;
     if(me?.id && !isDemo){
@@ -4133,6 +4187,7 @@ function PCNInner() {
     pts += myParticipations.filter(p=>p.status==="confirmed").length * V.event_confirmed;
     pts += myThreads.length * V.message;
     pts += dbPointEvents.filter(e=>e.eventType==="news_read").length * V.news_read;
+    pts += dbPointEvents.filter(e=>e.eventType==="club_read").reduce((sum,e)=>sum+(e.points||0), 0);
 
     // ── PRIO 4: Treue (Mitgliedsjahre, Beitrag) ──
     if(me?.createdAt){
@@ -11608,6 +11663,7 @@ Regeln:
           onBack={()=>{setScreen("app");setTab("messages");}}
           onSend={sendMsg}
           onMarkRead={(tid)=>setThreads(prev=>({...prev,[tid]:{...prev[tid],messages:(prev[tid]?.messages||[]).map(m=>({...m,read:true}))}}))}
+          clubAcks={clubAcks} onAckClub={ackClubMessages} clubMsgNeedsAck={clubMsgNeedsAck} clubMsgPoints={clubMsgPoints}
           onViewVehicle={v=>{setViewV(v);setScreen("vehicle");}}
           onDeleteMessage={async(threadId,msgId)=>{
             const deletedMsg = threads[threadId]?.messages?.find(m=>m.id===msgId);
@@ -12586,7 +12642,7 @@ Regeln:
               if(!clubThread) return null;
               const clubMsgs = (clubThread.messages||[]).filter(m=>!m.isSystem||m.from===ADMIN_UUID);
               const lastClub = clubMsgs.slice(-1)[0];
-              const unreadClub = clubMsgs.filter(m=>m.from!==me?.id&&!m.read).length;
+              const unreadClub = clubMsgs.filter(m=>clubMsgNeedsAck(m)&&!clubAcks.has(String(m.id))).length;
               const memberCount = (clubThread.participants||[]).filter(p=>p!==ADMIN_UUID).length;
               const lastSender = lastClub && lastClub.from!==ADMIN_UUID
                 ? (Object.values(allUsers).find(u=>u.id===lastClub.from)?.name||"Mitglied")
@@ -14266,6 +14322,8 @@ Regeln:
                 ["🏁","Event bestätigt","+"+POINTS.event_confirmed],
                 ["💬","Konversation geführt","+"+POINTS.message],
                 ["📰","Club-News gelesen","+"+POINTS.news_read],
+                ["✓","Club-Kanal: Vorstands-Nachricht gelesen","+"+POINTS.club_read],
+                ["✓","Club-Kanal: Mitglieder-Nachricht gelesen","+"+POINTS.club_read_member],
               ]},
               {group:"🤝 Treue", color:C.green, items:[
                 ["📅","Pro Mitgliedsjahr","+"+POINTS.member_year],
