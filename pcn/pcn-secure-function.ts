@@ -61,6 +61,13 @@
 //   membersList      { st }                                    → { members, pausedIds }
 //   (Namensliste für die Community — ohne E-Mail, Telefon, Beitragsstatus)
 //   accountDelete    { st }                                    → { ok }  (Gastkonten)
+//   tripList         { st, vehicleId }                         → { trips, settings, usage, odometer }
+//   tripGet          { st, tripId }                            → { trip }  (inkl. Route)
+//   tripSave         { st, vehicleId, trip, updateOdometer, addLogbook } → { trip, odometer, usage }
+//   tripDelete       { st, tripId }                            → { ok }
+//   tripSettingsSave { st, vehicleId, kmLimit, periodStart, periodStartKm } → { settings, usage }
+//   (Fahrten mit GPS-Zähler — nur Eigentümer; Route nur, wenn bewusst gespeichert;
+//    vehicle_trips / vehicle_trip_settings für anon gesperrt)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -100,6 +107,7 @@ const LIMITS: Record<string, number> = {
   logList: 600, logAdd: 120,
   wantedList: 600, wantedSave: 60, wantedDelete: 60,
   profileGet: 1200, profileUpdate: 240, membersList: 1200, accountDelete: 20,
+  tripList: 1200, tripGet: 600, tripSave: 120, tripDelete: 60, tripSettingsSave: 60,
 };
 
 function cors(origin: string | null) {
@@ -798,6 +806,132 @@ Deno.serve(async (req: Request) => {
       const { error } = await db.from("users").delete().eq("id", userId);
       if (error) throw new Error(error.message);
       return json({ ok: true });
+    }
+
+    // ── Fahrten (GPS-Kilometerzähler) — nur Eigentümer ─────────────────────
+    if (action.startsWith("trip")) {
+      const kmInt = (v: unknown) => {
+        const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^0-9]/g, ""));
+        return Number.isFinite(n) && n >= 0 && n <= 9_999_999 && String(v ?? "").trim() !== "" ? Math.round(n) : null;
+      };
+      const num = (v: unknown, max: number) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 10) / 10 : null; };
+      const fmtKm = (n: number) => n.toLocaleString("de-DE");
+      const mapTrip = (t: any, withRoute = false) => ({
+        id: t.id, vehicleId: t.vehicle_id, title: t.title, startedAt: t.started_at, endedAt: t.ended_at,
+        startKm: t.start_km, endKm: t.end_km, distanceKm: t.distance_km != null ? Number(t.distance_km) : 0,
+        durationS: t.duration_s, movingS: t.moving_s, avgKmh: t.avg_kmh != null ? Number(t.avg_kmh) : null,
+        maxKmh: t.max_kmh != null ? Number(t.max_kmh) : null, hasRoute: Array.isArray(t.route) && t.route.length > 1,
+        ...(withRoute ? { route: t.route || null } : {}),
+      });
+      // Aktuelle Versicherungsperiode: letzter Jahrestag von period_start bis heute
+      const usageFor = async (vehicleId: string, settings: any, odometer: number | null) => {
+        if (!settings?.km_limit) return null;
+        const now = new Date();
+        let start: Date;
+        if (settings.period_start) {
+          const ps = new Date(settings.period_start + "T00:00:00Z");
+          start = new Date(Date.UTC(now.getUTCFullYear(), ps.getUTCMonth(), ps.getUTCDate()));
+          if (start > now) start = new Date(Date.UTC(now.getUTCFullYear() - 1, ps.getUTCMonth(), ps.getUTCDate()));
+        } else start = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+        const end = new Date(Date.UTC(start.getUTCFullYear() + 1, start.getUTCMonth(), start.getUTCDate()));
+        const startIso = start.toISOString().slice(0, 10);
+        let used: number, source: string;
+        if (settings.period_start_km != null && settings.period_start === startIso && odometer != null && odometer >= settings.period_start_km) {
+          used = odometer - settings.period_start_km; source = "odometer";
+        } else {
+          const { data: tr } = await db.from("vehicle_trips").select("distance_km,started_at").eq("vehicle_id", vehicleId).gte("started_at", start.toISOString());
+          used = Math.round((tr || []).reduce((a: number, t: any) => a + Number(t.distance_km || 0), 0) * 10) / 10; source = "trips";
+        }
+        return { limit: settings.km_limit, used, remaining: Math.round((settings.km_limit - used) * 10) / 10,
+          percent: Math.round(used / settings.km_limit * 1000) / 10, periodStart: startIso, periodEnd: end.toISOString().slice(0, 10), source };
+      };
+      const loadVehicleForOwner = async (vehicleId: string) => {
+        const { data: v } = await db.from("vehicles").select("id,user_id,kilometerstand").eq("id", vehicleId).maybeSingle();
+        return v && v.user_id === userId ? v : null;
+      };
+      const loadSettings = async (vehicleId: string) => {
+        const { data } = await db.from("vehicle_trip_settings").select("*").eq("vehicle_id", vehicleId).maybeSingle();
+        return data || null;
+      };
+      const mapSettings = (st0: any) => st0 ? { kmLimit: st0.km_limit, periodStart: st0.period_start, periodStartKm: st0.period_start_km } : null;
+
+      if (action === "tripGet" || action === "tripDelete") {
+        if (!isUuid(b.tripId)) return json({ error: "Fahrt fehlt" }, 400);
+        const { data: t } = await db.from("vehicle_trips").select("*").eq("id", b.tripId).maybeSingle();
+        if (!t) return json({ error: "Fahrt nicht gefunden" }, 404);
+        if (!(await loadVehicleForOwner(t.vehicle_id))) return json({ error: "Nur der Eigentümer hat Zugriff auf die Fahrten" }, 403);
+        if (action === "tripGet") return json({ trip: mapTrip(t, true) });
+        const { error } = await db.from("vehicle_trips").delete().eq("id", t.id);
+        if (error) throw new Error(error.message);
+        return json({ ok: true });
+      }
+
+      const vehicleId = str(b.vehicleId, 100);
+      if (!vehicleId) return json({ error: "Fahrzeug fehlt" }, 400);
+      const v = await loadVehicleForOwner(vehicleId);
+      if (!v) return json({ error: "Nur der Eigentümer hat Zugriff auf die Fahrten" }, 403);
+      let odometer = kmInt(v.kilometerstand);
+
+      if (action === "tripList") {
+        const { data, error } = await db.from("vehicle_trips").select("*").eq("vehicle_id", vehicleId).order("started_at", { ascending: false }).limit(200);
+        if (error) throw new Error(error.message);
+        const settings = await loadSettings(vehicleId);
+        return json({ trips: (data || []).map((t: any) => mapTrip(t)), settings: mapSettings(settings), usage: await usageFor(vehicleId, settings, odometer), odometer });
+      }
+
+      if (action === "tripSettingsSave") {
+        const kmLimit = b.kmLimit === null || b.kmLimit === "" ? null : kmInt(b.kmLimit);
+        const periodStart = typeof b.periodStart === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.periodStart) ? b.periodStart : null;
+        const periodStartKm = b.periodStartKm === null || b.periodStartKm === "" || b.periodStartKm === undefined ? null : kmInt(b.periodStartKm);
+        const row = { vehicle_id: vehicleId, user_id: userId, km_limit: kmLimit, period_start: periodStart, period_start_km: periodStartKm, updated_at: new Date().toISOString() };
+        const { error } = await db.from("vehicle_trip_settings").upsert(row);
+        if (error) throw new Error(error.message);
+        return json({ settings: mapSettings(row), usage: await usageFor(vehicleId, row, odometer) });
+      }
+
+      if (action === "tripSave") {
+        const t = (b.trip && typeof b.trip === "object") ? b.trip : {};
+        const started = new Date(String(t.startedAt || "")), ended = new Date(String(t.endedAt || ""));
+        if (isNaN(started.getTime()) || isNaN(ended.getTime()) || ended < started) return json({ error: "Zeitangaben ungültig" }, 400);
+        if (ended.getTime() - started.getTime() > 48 * 3600e3) return json({ error: "Fahrt länger als 48 Stunden" }, 400);
+        if (ended.getTime() > Date.now() + 5 * 60e3) return json({ error: "Fahrt liegt in der Zukunft" }, 400);
+        const distanceKm = num(t.distanceKm, 5000);
+        if (distanceKm === null) return json({ error: "Strecke ungültig" }, 400);
+        const startKm = kmInt(t.startKm), endKm = kmInt(t.endKm);
+        if (startKm !== null && endKm !== null && endKm < startKm) return json({ error: "End-Kilometerstand kleiner als Start" }, 400);
+        let route: number[][] | null = null;
+        if (Array.isArray(t.route) && t.route.length > 1) {
+          route = t.route.slice(0, 3000)
+            .filter((p: any) => Array.isArray(p) && p.length >= 2 && Math.abs(Number(p[0])) <= 90 && Math.abs(Number(p[1])) <= 180)
+            .map((p: any) => [Math.round(Number(p[0]) * 1e5) / 1e5, Math.round(Number(p[1]) * 1e5) / 1e5]);
+          if (route.length < 2) route = null;
+        }
+        const row = {
+          vehicle_id: vehicleId, user_id: userId, title: str(t.title, 120),
+          started_at: started.toISOString(), ended_at: ended.toISOString(), start_km: startKm, end_km: endKm,
+          distance_km: distanceKm, duration_s: Math.round((ended.getTime() - started.getTime()) / 1000),
+          moving_s: t.movingS != null ? Math.max(0, Math.min(172800, Math.round(Number(t.movingS) || 0))) : null,
+          avg_kmh: num(t.avgKmh, 400), max_kmh: num(t.maxKmh, 400), route,
+        };
+        const { data: ins, error } = await db.from("vehicle_trips").insert(row).select("*").single();
+        if (error) throw new Error(error.message);
+        let odometerUpdated = false;
+        if (b.updateOdometer === true && endKm !== null && (odometer === null || endKm >= odometer)) {
+          const { error: ue } = await db.from("vehicles").update({ kilometerstand: fmtKm(endKm), updated_at: new Date().toISOString() }).eq("id", vehicleId);
+          if (!ue) { odometer = endKm; odometerUpdated = true; }
+        }
+        if (b.addLogbook === true) {
+          await db.from("logbook").insert({
+            vehicle_id: vehicleId, date: started.toISOString().slice(0, 10), type: "Fahrt",
+            km: endKm !== null ? String(endKm) : null,
+            notes: `${row.title ? row.title + " — " : ""}${distanceKm.toLocaleString("de-DE")} km (GPS-Fahrt${row.avg_kmh != null ? ", Ø " + row.avg_kmh.toLocaleString("de-DE") + " km/h" : ""})`,
+            source: "trip", created_at: new Date().toISOString(),
+          });
+        }
+        const settings = await loadSettings(vehicleId);
+        return json({ trip: mapTrip(ins), odometer, odometerUpdated, usage: await usageFor(vehicleId, settings, odometer) });
+      }
+      return json({ error: "Unbekannte Aktion" }, 400);
     }
 
     if (action === "briefingRevoke") {

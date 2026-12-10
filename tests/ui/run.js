@@ -83,6 +83,19 @@ async function demoTour(browser, base, vp, name) {
   }
   ok(opened === sections.length, `${name}: Fahrzeugakte, alle Abschnitte (${opened}/${sections.length})`);
   ok(await p.locator("text=Ich suche etwas für dieses Fahrzeug >> visible=true").count() > 0, `${name}: „Ich suche“ in der Verkaufsbörse der Akte`);
+  // Fahrten (GPS-Kilometerzähler)
+  const fahrten = p.locator("text=Fahrten >> visible=true").first();
+  if (await fahrten.count()) { await fahrten.click().catch(() => {}); await p.waitForTimeout(500); }
+  ok(await p.locator("text=Ausfahrt Eifel >> visible=true").count() > 0, `${name}: Fahrten-Liste in der Akte`);
+  ok(await p.locator("text=Kilometergrenze >> visible=true").count() > 0, `${name}: Kilometergrenze sichtbar`);
+  await p.locator("text=Ausfahrt Eifel >> visible=true").first().click().catch(() => {});
+  await p.waitForTimeout(600);
+  ok(await p.locator("text=Fahrt löschen >> visible=true").count() > 0, `${name}: Fahrt-Detail öffnet`);
+  await p.locator(".overlay >> visible=true").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await p.waitForTimeout(400);
+  await p.locator("text=GO — Fahrt starten >> visible=true").first().click().catch(() => {});
+  await p.waitForTimeout(600);
+  ok(await p.locator("text=Aktueller Kilometerstand (Tacho) >> visible=true").count() > 0, `${name}: GO öffnet den Fahrtenrecorder`);
   ok(errs.length === 0, `${name}: keine JS-Fehler${errs.length ? " — " + errs.slice(0, 3).join(" | ") : ""}`);
   if (failed) await p.screenshot({ path: path.join(OUT, `demo_${name}.png`) }).catch(() => {});
   await p.close();

@@ -1306,6 +1306,17 @@ const DEMO_USERS = {
   "u3":{id:"u3",name:"Anna Fischer",email:"anna@pcn.de",role:"member",memberNr:"PCN-0561"},
 };
 
+// ── Fahrten (Demo) ──
+const DEMO_TRIPS = {
+  "V001": { trips:[
+      {id:"demo_t1",vehicleId:"V001",title:"Ausfahrt Eifel",startedAt:"2026-11-22T09:12:00Z",endedAt:"2026-11-22T11:40:00Z",startKm:32213,endKm:32355,distanceKm:142.3,durationS:8880,movingS:7600,avgKmh:67.4,maxKmh:138.0,hasRoute:true},
+      {id:"demo_t2",vehicleId:"V001",title:"Werkstatt Koblenz",startedAt:"2026-11-28T15:02:00Z",endedAt:"2026-11-28T15:48:00Z",startKm:32355,endKm:32400,distanceKm:44.9,durationS:2760,movingS:2500,avgKmh:64.7,maxKmh:121.0,hasRoute:false},
+    ],
+    routes:{ demo_t1:[[50.335,6.947],[50.348,6.962],[50.361,6.985],[50.372,7.012],[50.366,7.041],[50.352,7.06],[50.338,7.044],[50.329,7.01],[50.333,6.975],[50.335,6.947]] },
+    settings:{kmLimit:3000, periodStart:"2026-03-01", periodStartKm:null},
+  },
+};
+
 // ── Verkaufsbörse: Gesuche ("Ich suche") ──
 const WANTED_CATEGORY_LABELS = {auto:"🚗 Fahrzeug", felgen_reifen:"⚙️ Felgen/Reifen", teile:"🔩 Teile", sonstiges:"📦 Sonstiges"};
 const WANTED_FORM_EMPTY = {category:"teile", description:"", budget:"", vehicleId:""};
@@ -2737,6 +2748,289 @@ function SingleMarkerMap({lat, lng}){
   return <div ref={mapDivRef} style={{width:"100%",height:"100%",position:"relative",zIndex:0,isolation:"isolate"}}/>;
 }
 
+// ─── Fahrten: GPS-Kilometerzähler ("GO") ─────────────────────────────────
+// Misst während der Fahrt Strecke und Geschwindigkeit per GPS und zählt den
+// Kilometerstand digital mit. Web-App-Grenze: GPS läuft nur bei offener App
+// und aktivem Bildschirm (Wake Lock hält ihn an). Route bleibt auf dem Gerät,
+// außer sie wird beim Speichern bewusst mitgegeben.
+const TRIP_STORE_KEY = "pcn_active_trip";
+const kmDigits = (v) => { const n = parseInt(String(v||"").replace(/[^0-9]/g,""),10); return Number.isFinite(n) ? n : null; };
+const fmtKmDe = (n) => n==null ? "–" : Math.round(n).toLocaleString("de-DE");
+const fmtDur = (s) => { s=Math.max(0,Math.round(s||0)); const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return h ? `${h}:${String(m).padStart(2,"0")}:${String(x).padStart(2,"0")}` : `${m}:${String(x).padStart(2,"0")}`; };
+const haversineM = (a, b) => {
+  const R=6371000, toR=(d)=>d*Math.PI/180;
+  const dLat=toR(b[0]-a[0]), dLng=toR(b[1]-a[1]);
+  const h=Math.sin(dLat/2)**2+Math.cos(toR(a[0]))*Math.cos(toR(b[0]))*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+};
+// Ein GPS-Punkt verarbeiten — reine Funktion, damit sie testbar bleibt.
+// Filtert ungenaue Punkte, Zittern im Stand und unplausible Sprünge.
+function tripStep(st, fix){
+  const out = {...st, lastFix: fix.t, accuracy: fix.acc};
+  if(fix.acc > 40) return {...out, weak:true};
+  out.weak = false;
+  const p = [fix.lat, fix.lng];
+  if(!st.last) return {...out, last:{p, t:fix.t}, route:[p], speedKmh:0};
+  const dt = (fix.t - st.last.t)/1000;
+  if(dt <= 0) return out;
+  const d = haversineM(st.last.p, p);
+  const v = d/dt;                                    // m/s
+  if(v > 90) return out;                             // Sprung (>320 km/h) verwerfen
+  const raw = fix.speed!=null && fix.speed>=0 ? fix.speed*3.6 : v*3.6;
+  if(d < Math.max(5, fix.acc*0.6)){                  // Zittern im Stand
+    return {...out, speedKmh: Math.round((st.speedKmh||0)*0.5 + (fix.speed!=null?raw:0)*0.5)};
+  }
+  const speedKmh = Math.round(((st.speedKmh||0)*0.4 + raw*0.6)*10)/10;
+  let route = st.route||[];
+  const lastR = route[route.length-1];
+  if(!lastR || haversineM(lastR, p) >= 25){
+    route = [...route, p];
+    if(route.length > 3000) route = route.filter((_,i)=>i%2===0 || i===route.length-1);
+  }
+  return {...out, last:{p, t:fix.t}, distanceM:(st.distanceM||0)+d,
+    movingS:(st.movingS||0)+(v>1?dt:0), speedKmh,
+    maxKmh: fix.acc<=25 ? Math.max(st.maxKmh||0, raw) : (st.maxKmh||0), route};
+}
+
+function TripRouteMap({route, height=220}){
+  const ref = useRef(null);
+  useEffect(()=>{
+    if(!window.L || !ref.current || !Array.isArray(route) || route.length<2) return;
+    const map = window.L.map(ref.current, {zoomControl:true, attributionControl:true});
+    window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap", maxZoom:19}).addTo(map);
+    const line = window.L.polyline(route, {color:C.red, weight:4}).addTo(map);
+    const dot = (ll,col)=>window.L.circleMarker(ll,{radius:6,color:"#fff",weight:2,fillColor:col,fillOpacity:1}).addTo(map);
+    dot(route[0], C.green); dot(route[route.length-1], C.red);
+    map.fitBounds(line.getBounds(), {padding:[20,20]});
+    return ()=>map.remove();
+  },[route]);
+  if(!Array.isArray(route) || route.length<2) return null;
+  return <div ref={ref} style={{width:"100%",height,borderRadius:10,overflow:"hidden",position:"relative",zIndex:0,isolation:"isolate"}}/>;
+}
+
+function TripRecorder({vehicle, usage, isDemo, onClose, onSave}){
+  const startKmDefault = kmDigits(vehicle?.kilometerstand);
+  const [phase, setPhase] = useState("setup");      // setup | running | review | done
+  const [startKm, setStartKm] = useState(startKmDefault!=null ? String(startKmDefault) : "");
+  const [title, setTitle] = useState("");
+  const [saveRoute, setSaveRoute] = useState(()=>{ try{ return localStorage.getItem("pcn_trip_save_route")==="1"; }catch(e){ return false; } });
+  const [st, setSt] = useState({distanceM:0, movingS:0, maxKmh:0, speedKmh:0, route:[]});
+  const [startedAt, setStartedAt] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const [endKm, setEndKm] = useState("");
+  const [updateOdo, setUpdateOdo] = useState(true);
+  const [addLog, setAddLog] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [result, setResult] = useState(null);
+  const [resume, setResume] = useState(null);
+  const watchRef = useRef(null), wakeRef = useRef(null), stRef = useRef(st);
+  stRef.current = st;
+
+  // Unterbrochene Fahrt (App neu geladen) wiederaufnehmen
+  useEffect(()=>{
+    try{
+      const saved = JSON.parse(localStorage.getItem(TRIP_STORE_KEY)||"null");
+      if(saved && saved.vehicleId===vehicle?.id && Date.now()-new Date(saved.startedAt).getTime() < 48*3600e3) setResume(saved);
+    }catch(e){}
+  },[vehicle?.id]);
+
+  const persist = (s2, started, sk, ttl) => {
+    try{ localStorage.setItem(TRIP_STORE_KEY, JSON.stringify({vehicleId:vehicle.id, startedAt:started, startKm:sk, title:ttl,
+      distanceM:s2.distanceM, movingS:s2.movingS, maxKmh:s2.maxKmh, route:s2.route, last:s2.last})); }catch(e){}
+  };
+  const clearPersist = () => { try{ localStorage.removeItem(TRIP_STORE_KEY); }catch(e){} };
+
+  const acquireWake = async () => {
+    try{ if("wakeLock" in navigator){ wakeRef.current = await navigator.wakeLock.request("screen"); } }catch(e){}
+  };
+  useEffect(()=>{
+    if(phase!=="running") return;
+    const onVis = () => { if(!document.hidden) acquireWake(); };
+    document.addEventListener("visibilitychange", onVis);
+    const iv = setInterval(()=>setNow(Date.now()), 1000);
+    return ()=>{ document.removeEventListener("visibilitychange", onVis); clearInterval(iv); };
+  },[phase]);
+  useEffect(()=>()=>{ if(watchRef.current!=null) navigator.geolocation?.clearWatch(watchRef.current); try{ wakeRef.current?.release(); }catch(e){} },[]);
+
+  const startWatch = (started, sk, ttl) => {
+    if(!navigator.geolocation){ setErr("Dieses Gerät liefert keinen Standort."); return false; }
+    watchRef.current = navigator.geolocation.watchPosition(
+      (pos)=>{
+        const fix = {lat:pos.coords.latitude, lng:pos.coords.longitude, acc:pos.coords.accuracy||999,
+          speed: pos.coords.speed, t: pos.timestamp || Date.now()};
+        setSt(prev=>{ const n = tripStep(prev, fix); persist(n, started, sk, ttl); return n; });
+      },
+      (e)=>{ if(e.code===1) setErr("Standortzugriff verweigert — bitte in den Browser-Einstellungen erlauben."); },
+      {enableHighAccuracy:true, maximumAge:0, timeout:20000}
+    );
+    acquireWake();
+    return true;
+  };
+
+  const go = () => {
+    setErr("");
+    const sk = kmDigits(startKm);
+    const started = new Date().toISOString();
+    setStartedAt(started);
+    const init = {distanceM:0, movingS:0, maxKmh:0, speedKmh:0, route:[]};
+    setSt(init);
+    persist(init, started, sk, title);
+    if(startWatch(started, sk, title)) setPhase("running");
+  };
+  const doResume = () => {
+    const r = resume; setResume(null);
+    setStartKm(r.startKm!=null?String(r.startKm):""); setTitle(r.title||""); setStartedAt(r.startedAt);
+    setSt({distanceM:r.distanceM||0, movingS:r.movingS||0, maxKmh:r.maxKmh||0, speedKmh:0, route:r.route||[], last:r.last});
+    if(startWatch(r.startedAt, r.startKm, r.title)) setPhase("running");
+  };
+  const stop = () => {
+    if(watchRef.current!=null) navigator.geolocation.clearWatch(watchRef.current);
+    watchRef.current = null;
+    try{ wakeRef.current?.release(); }catch(e){}
+    const sk = kmDigits(startKm);
+    const dist = Math.round(stRef.current.distanceM/100)/10;
+    setEndKm(sk!=null ? String(Math.round(sk + dist)) : "");
+    setPhase("review");
+  };
+
+  const distKm = Math.round(st.distanceM/100)/10;
+  const elapsed = startedAt ? (now - new Date(startedAt).getTime())/1000 : 0;
+  const skNum = kmDigits(startKm);
+  const liveOdo = skNum!=null ? skNum + st.distanceM/1000 : null;
+  const noFix = phase==="running" && (!st.lastFix || Date.now()-st.lastFix > 15000);
+
+  const save = async () => {
+    setBusy(true); setErr("");
+    const ended = new Date().toISOString();
+    const durS = Math.max(1,(new Date(ended)-new Date(startedAt))/1000);
+    const ek = kmDigits(endKm), sk = kmDigits(startKm);
+    if(ek!=null && sk!=null && ek<sk){ setBusy(false); setErr("Der End-Kilometerstand ist kleiner als der Start."); return; }
+    const trip = {title:title.trim()||null, startedAt, endedAt:ended, startKm:sk, endKm:ek,
+      distanceKm:distKm, movingS:Math.round(st.movingS), avgKmh: st.movingS>60 ? Math.round(st.distanceM/st.movingS*36)/10 : null,
+      maxKmh: st.maxKmh ? Math.round(st.maxKmh*10)/10 : null, route: saveRoute && st.route.length>1 ? st.route : null};
+    try{ localStorage.setItem("pcn_trip_save_route", saveRoute?"1":"0"); }catch(e){}
+    const r = await onSave(trip, {updateOdometer:updateOdo, addLogbook:addLog});
+    setBusy(false);
+    if(r?.error){ setErr(r.error); return; }
+    clearPersist();
+    setResult(r?.data||{trip}); setPhase("done");
+  };
+  const discard = () => { if(!window.confirm("Fahrt verwerfen? Sie wird nicht gespeichert.")) return; clearPersist(); onClose(); };
+
+  const big = {fontFamily:"'Inter',sans-serif",fontWeight:800,color:C.white,fontVariantNumeric:"tabular-nums"};
+  const box = {background:C.card,border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px"};
+  const usageWarn = usage && usage.percent>=80;
+  const UsageLine = ({u}) => !u ? null : (
+    <div style={{...box, borderColor: u.percent>=100?C.red:u.percent>=80?C.amber:C.border, marginTop:12}}>
+      <div style={{fontSize:13,color:C.muted,marginBottom:6}}>🛡️ Versicherungs-Kilometergrenze</div>
+      <div style={{height:8,background:"#222",borderRadius:99,overflow:"hidden"}}>
+        <div style={{width:`${Math.min(100,u.percent)}%`,height:"100%",background:u.percent>=100?C.red:u.percent>=80?C.amber:C.green}}/>
+      </div>
+      <div style={{fontSize:14,color:C.white,marginTop:6}}>{fmtKmDe(u.used)} von {fmtKmDe(u.limit)} km · {u.remaining>=0?`noch ${fmtKmDe(u.remaining)} km`:`${fmtKmDe(-u.remaining)} km über dem Limit`}</div>
+    </div>
+  );
+
+  return (
+    <div style={{position:"fixed",inset:0,background:"#0a0a0a",zIndex:900,overflowY:"auto",padding:"calc(16px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px))"}}>
+      <div style={{maxWidth:520,margin:"0 auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div style={{...big,fontSize:20}}>🚗 Fahrt · {vehicle?.hersteller} {vehicle?.modell}</div>
+          {phase!=="running" && <button onClick={phase==="review"?discard:onClose} style={{background:"none",border:"none",color:"#888",fontSize:22,cursor:"pointer"}}>✕</button>}
+        </div>
+
+        {phase==="setup" && (<>
+          {resume && (
+            <div style={{...box,borderColor:C.gold,marginBottom:12}}>
+              <div style={{fontSize:14,color:C.white,marginBottom:8}}>Unterbrochene Fahrt gefunden ({fmtKmDe(resume.distanceM/1000)} km, gestartet {new Date(resume.startedAt).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})}).</div>
+              <div style={{display:"flex",gap:8}}>
+                <button className="btn" style={{flex:1}} onClick={doResume}>Fortsetzen</button>
+                <button className="btn ghost" style={{flex:1}} onClick={()=>{clearPersist();setResume(null);}}>Verwerfen</button>
+              </div>
+            </div>
+          )}
+          <div style={box}>
+            <div style={{fontSize:14,fontWeight:700,color:C.muted,marginBottom:6}}>Aktueller Kilometerstand (Tacho)</div>
+            <input className="inp" inputMode="numeric" value={startKm} onChange={e=>setStartKm(e.target.value.replace(/[^0-9]/g,""))} placeholder="z. B. 32400" style={{fontSize:22,fontWeight:800,marginBottom:12}}/>
+            <div style={{fontSize:14,fontWeight:700,color:C.muted,marginBottom:6}}>Titel (optional)</div>
+            <input className="inp" value={title} onChange={e=>setTitle(e.target.value)} placeholder="z. B. Ausfahrt Eifel" style={{marginBottom:12}}/>
+            <label style={{display:"flex",gap:10,alignItems:"center",fontSize:14,color:C.white,cursor:"pointer"}}>
+              <input type="checkbox" checked={saveRoute} onChange={e=>setSaveRoute(e.target.checked)}/>
+              Strecke als Karte speichern (sonst nur Kilometer und Zeit)
+            </label>
+          </div>
+          {usageWarn && <UsageLine u={usage}/>}
+          <div style={{fontSize:13,color:C.muted,lineHeight:1.6,margin:"14px 2px"}}>
+            📱 Handy in die Halterung, App geöffnet lassen — der Bildschirm bleibt an. Bedienung nur im Stand.
+            Die Geschwindigkeit ist eine GPS-Schätzung und kein geeichter Tacho.
+          </div>
+          {err && <div style={{color:C.red,fontSize:14,marginBottom:10}}>{err}</div>}
+          <button onClick={go} style={{width:"100%",height:110,borderRadius:22,border:"none",background:C.green,color:"#04130a",fontSize:44,fontWeight:900,letterSpacing:2,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>GO</button>
+        </>)}
+
+        {phase==="running" && (<>
+          <div style={{...box,textAlign:"center",padding:"22px 16px"}}>
+            <div style={{fontSize:13,color:C.muted}}>Geschwindigkeit (GPS)</div>
+            <div style={{...big,fontSize:96,lineHeight:1}}>{Math.round(st.speedKmh||0)}</div>
+            <div style={{fontSize:16,color:C.muted}}>km/h</div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:10}}>
+            <div style={box}><div style={{fontSize:13,color:C.muted}}>Strecke</div><div style={{...big,fontSize:30}}>{distKm.toLocaleString("de-DE",{minimumFractionDigits:1})} km</div></div>
+            <div style={box}><div style={{fontSize:13,color:C.muted}}>Kilometerstand</div><div style={{...big,fontSize:30,color:C.gold}}>{fmtKmDe(liveOdo)}</div></div>
+            <div style={box}><div style={{fontSize:13,color:C.muted}}>Fahrzeit</div><div style={{...big,fontSize:26}}>{fmtDur(elapsed)}</div></div>
+            <div style={box}><div style={{fontSize:13,color:C.muted}}>Max</div><div style={{...big,fontSize:26}}>{Math.round(st.maxKmh||0)} km/h</div></div>
+          </div>
+          <div style={{fontSize:13,textAlign:"center",margin:"12px 0",color:noFix?C.amber:st.weak?C.amber:C.green}}>
+            {noFix ? "⚠ Kein GPS-Signal (Tunnel/Garage?) — die Strecke wird ergänzt, sobald das Signal zurück ist"
+              : st.weak ? `GPS ungenau (±${Math.round(st.accuracy||0)} m)` : `● GPS aktiv (±${Math.round(st.accuracy||0)} m)`}
+          </div>
+          {err && <div style={{color:C.red,fontSize:14,marginBottom:10,textAlign:"center"}}>{err}</div>}
+          <button onClick={()=>{ if(window.confirm("Fahrt beenden?")) stop(); }} style={{width:"100%",height:90,borderRadius:22,border:"none",background:C.red,color:"#fff",fontSize:34,fontWeight:900,letterSpacing:2,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>STOP</button>
+        </>)}
+
+        {phase==="review" && (<>
+          <div style={box}>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,textAlign:"center",marginBottom:12}}>
+              <div><div style={{...big,fontSize:22}}>{distKm.toLocaleString("de-DE",{minimumFractionDigits:1})}</div><div style={{fontSize:12,color:C.muted}}>km</div></div>
+              <div><div style={{...big,fontSize:22}}>{fmtDur(elapsed)}</div><div style={{fontSize:12,color:C.muted}}>Fahrzeit</div></div>
+              <div><div style={{...big,fontSize:22}}>{st.movingS>60?Math.round(st.distanceM/st.movingS*3.6):"–"}</div><div style={{fontSize:12,color:C.muted}}>Ø km/h</div></div>
+            </div>
+            <div style={{fontSize:14,fontWeight:700,color:C.muted,marginBottom:6}}>Neuer Kilometerstand — bitte mit dem Tacho abgleichen</div>
+            <input className="inp" inputMode="numeric" value={endKm} onChange={e=>setEndKm(e.target.value.replace(/[^0-9]/g,""))} style={{fontSize:24,fontWeight:800,marginBottom:12}}/>
+            <input className="inp" value={title} onChange={e=>setTitle(e.target.value)} placeholder="Titel (optional)" style={{marginBottom:12}}/>
+            {[[updateOdo,setUpdateOdo,"Kilometerstand in der Akte aktualisieren"],[addLog,setAddLog,"Logbuch-Eintrag „Fahrt“ anlegen"],[saveRoute,setSaveRoute,`Strecke als Karte speichern${st.route.length<2?" (keine Strecke aufgezeichnet)":""}`]].map(([v,set,label])=>(
+              <label key={label} style={{display:"flex",gap:10,alignItems:"center",fontSize:14,color:C.white,marginBottom:8,cursor:"pointer"}}>
+                <input type="checkbox" checked={v} onChange={e=>set(e.target.checked)}/>{label}
+              </label>
+            ))}
+          </div>
+          {saveRoute && st.route.length>1 && <div style={{marginTop:12}}><TripRouteMap route={st.route}/></div>}
+          {isDemo && <div style={{fontSize:13,color:C.muted,margin:"10px 2px"}}>Demo-Modus: Die Fahrt wird nur lokal angezeigt.</div>}
+          {err && <div style={{color:C.red,fontSize:14,margin:"10px 0"}}>{err}</div>}
+          <button className="btn" disabled={busy} style={{width:"100%",marginTop:14,padding:"14px",fontSize:17}} onClick={save}>{busy?"Speichert…":"Fahrt speichern ✓"}</button>
+          <button className="btn ghost" style={{width:"100%",marginTop:8}} onClick={discard}>Verwerfen</button>
+        </>)}
+
+        {phase==="done" && (<>
+          <div style={{...box,textAlign:"center"}}>
+            <div style={{fontSize:40}}>🏁</div>
+            <div style={{...big,fontSize:22,margin:"6px 0"}}>{(result?.trip?.distanceKm ?? distKm).toLocaleString("de-DE",{minimumFractionDigits:1})} km gespeichert</div>
+            {result?.odometerUpdated && <div style={{fontSize:15,color:C.gold}}>Kilometerstand jetzt {fmtKmDe(result.odometer)} km</div>}
+          </div>
+          <UsageLine u={result?.usage}/>
+          {result?.usage && result.usage.percent>=80 && (
+            <div style={{fontSize:14,color:result.usage.percent>=100?C.red:C.amber,margin:"10px 2px",lineHeight:1.5}}>
+              {result.usage.percent>=100 ? "⚠ Die vereinbarte Jahres-Kilometerleistung ist überschritten. Bitte die Versicherung informieren — sonst droht im Schadenfall eine Vertragsstrafe oder Kürzung."
+                : "Du hast 80 % der vereinbarten Jahres-Kilometerleistung erreicht."}
+            </div>
+          )}
+          <button className="btn" style={{width:"100%",marginTop:14}} onClick={onClose}>Fertig</button>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
 function LiveGroupMap({members, organizerId, meId, isOrganizer, routeMode, onMapReady}){
   const mapDivRef = useRef(null);
   const mapRef = useRef(null);
@@ -2863,6 +3157,11 @@ function PCNInner() {
   const [wantedAds, setWantedAds] = useState([]);
   const [showWantedForm, setShowWantedForm] = useState(null); // null | {editId?}
   const [wantedForm, setWantedForm] = useState(WANTED_FORM_EMPTY);
+  // Fahrten (GPS-Kilometerzähler): { [vehicleId]: {trips, settings, usage, odometer} }
+  const [tripData, setTripData] = useState({});
+  const [tripRecorderFor, setTripRecorderFor] = useState(null);   // vehicleId
+  const [tripDetail, setTripDetail] = useState(null);             // Fahrt inkl. Route
+  const [tripSettingsEdit, setTripSettingsEdit] = useState(null); // {vehicleId, kmLimit, periodStart, periodStartKm}
   const [reminders, setReminders] = useState([]);
   const [participants, setParticipants] = useState({});
   const [events, setEvents]       = useState({});
@@ -3166,6 +3465,7 @@ function PCNInner() {
   const toggleSection = (vid, section) => {
     setOpenSections(p=>({...p,[vid+"_"+section]:!p[vid+"_"+section]}));
     if(section==="findings"){ loadFindings(vid); loadBriefings(vid); }
+    if(section==="trips") loadTrips(vid);
   };
   const isOpen = (vid, section) => !!openSections[vid+"_"+section];
   const [profileImgUploading, setProfileImgUploading] = useState(false);
@@ -5678,6 +5978,124 @@ Regeln:
     }
     toast_("Angebot entfernt");
   };
+
+  // ── Fahrten (GPS-Kilometerzähler) ──
+  const demoUsage = (d, odo) => {
+    const st0 = d.settings; if(!st0?.kmLimit) return null;
+    const now = new Date(); const ps = new Date((st0.periodStart||now.getFullYear()+"-01-01")+"T00:00:00Z");
+    let start = new Date(Date.UTC(now.getUTCFullYear(), ps.getUTCMonth(), ps.getUTCDate())); if(start>now) start.setUTCFullYear(start.getUTCFullYear()-1);
+    const used = Math.round(d.trips.filter(t=>new Date(t.startedAt)>=start).reduce((a,t)=>a+Number(t.distanceKm||0),0)*10)/10;
+    const end = new Date(start); end.setUTCFullYear(end.getUTCFullYear()+1);
+    return {limit:st0.kmLimit, used, remaining:Math.round((st0.kmLimit-used)*10)/10, percent:Math.round(used/st0.kmLimit*1000)/10,
+      periodStart:start.toISOString().slice(0,10), periodEnd:end.toISOString().slice(0,10), source:"trips"};
+  };
+  const loadTrips = async (vehicleId) => {
+    if(isDemo){
+      const d = DEMO_TRIPS[vehicleId] || {trips:[], settings:null};
+      setTripData(prev=>prev[vehicleId] ? prev : ({...prev, [vehicleId]: {...d, usage: demoUsage(d), odometer: kmDigits(vehicles[vehicleId]?.kilometerstand)}}));
+      return;
+    }
+    const {data, error} = await window.PCN_DB.trips.list(vehicleId).catch(e=>({error:e?.message}));
+    if(error){ toast_("Fahrten konnten nicht geladen werden: "+error,"err"); return; }
+    if(data) setTripData(prev=>({...prev, [vehicleId]: data}));
+  };
+  const saveTrip = async (vehicleId, trip, opts) => {
+    if(isDemo){
+      const d = tripData[vehicleId] || {trips:[], settings:null};
+      const t = {...trip, id:"demo_"+Date.now(), vehicleId, durationS:Math.round((new Date(trip.endedAt)-new Date(trip.startedAt))/1000), hasRoute:!!trip.route};
+      const nd = {...d, trips:[t, ...d.trips], routes:{...(d.routes||{}), ...(trip.route?{[t.id]:trip.route}:{})}};
+      nd.usage = demoUsage(nd);
+      setTripData(prev=>({...prev, [vehicleId]: nd}));
+      if(opts.updateOdometer && trip.endKm!=null) setVehicles(prev=>prev[vehicleId] ? ({...prev, [vehicleId]:{...prev[vehicleId], kilometerstand: fmtKmDe(trip.endKm)}}) : prev);
+      return {data:{trip:t, odometer:trip.endKm, odometerUpdated:!!opts.updateOdometer, usage:nd.usage}};
+    }
+    const r = await window.PCN_DB.trips.save(vehicleId, trip, opts).catch(e=>({error:e?.message}));
+    if(r?.error) return r;
+    const d = r.data;
+    setTripData(prev=>({...prev, [vehicleId]: {...(prev[vehicleId]||{}), trips:[d.trip, ...((prev[vehicleId]?.trips)||[])], usage:d.usage, odometer:d.odometer}}));
+    if(d.odometerUpdated) setVehicles(prev=>prev[vehicleId] ? ({...prev, [vehicleId]:{...prev[vehicleId], kilometerstand: fmtKmDe(d.odometer)}}) : prev);
+    if(opts.addLogbook){
+      const {data:lb} = await window.PCN_DB.logbook.list(vehicleId).catch(()=>({data:null}));
+      if(lb) setLogbook(prev=>({...prev, [vehicleId]: lb}));
+    }
+    return r;
+  };
+  const openTripDetail = async (vehicleId, t) => {
+    if(isDemo){ setTripDetail({...t, route:(tripData[vehicleId]?.routes||{})[t.id]||null}); return; }
+    if(!t.hasRoute){ setTripDetail(t); return; }
+    const {data, error} = await window.PCN_DB.trips.get(t.id).catch(e=>({error:e?.message}));
+    if(error){ toast_(error,"err"); return; }
+    setTripDetail(data||t);
+  };
+  const deleteTrip = async (t) => {
+    if(!window.confirm(`Fahrt${t.title?` „${t.title}“`:""} löschen? Kilometerstand und Logbuch bleiben unverändert.`)) return;
+    if(!isDemo){
+      const {error} = await window.PCN_DB.trips.remove(t.id).catch(e=>({error:e?.message}));
+      if(error){ toast_(error,"err"); return; }
+    }
+    setTripData(prev=>{ const d = prev[t.vehicleId]; if(!d) return prev; const nd={...d, trips:d.trips.filter(x=>x.id!==t.id)}; if(isDemo) nd.usage=demoUsage(nd); return {...prev,[t.vehicleId]:nd}; });
+    setTripDetail(null); toast_("Fahrt gelöscht");
+    if(!isDemo) loadTrips(t.vehicleId);
+  };
+  const saveTripSettings = async () => {
+    const e = tripSettingsEdit; if(!e) return;
+    const settings = {kmLimit: e.kmLimit===""?null:kmDigits(e.kmLimit), periodStart: e.periodStart||null, periodStartKm: e.periodStartKm===""?null:kmDigits(e.periodStartKm)};
+    if(isDemo){
+      setTripData(prev=>{ const d={...(prev[e.vehicleId]||{trips:[]}), settings}; d.usage=demoUsage(d); return {...prev,[e.vehicleId]:d}; });
+      setTripSettingsEdit(null); toast_("Gespeichert (Demo)"); return;
+    }
+    const {data, error} = await window.PCN_DB.trips.saveSettings(e.vehicleId, settings).catch(x=>({error:x?.message}));
+    if(error){ toast_(error,"err"); return; }
+    setTripData(prev=>({...prev, [e.vehicleId]: {...(prev[e.vehicleId]||{trips:[]}), settings:data.settings, usage:data.usage}}));
+    setTripSettingsEdit(null); toast_("Kilometergrenze gespeichert ✓");
+  };
+  const startTrip = (vehicleId) => { loadTrips(vehicleId); setTripRecorderFor(vehicleId); };
+
+  const renderTripOverlays = () => (<>
+    {tripRecorderFor && vehicles[tripRecorderFor] && (
+      <TripRecorder vehicle={vehicles[tripRecorderFor]} usage={tripData[tripRecorderFor]?.usage||null} isDemo={isDemo}
+        onClose={()=>setTripRecorderFor(null)} onSave={(trip,opts)=>saveTrip(tripRecorderFor, trip, opts)}/>
+    )}
+    {tripDetail && (
+      <div className="overlay" onClick={e=>{if(e.target===e.currentTarget)setTripDetail(null);}}>
+        <div className="sheet">
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+            <div style={{fontFamily:"'Inter',sans-serif",fontSize:20,fontWeight:800,color:C.white}}>🚗 {tripDetail.title||"Fahrt"}</div>
+            <button onClick={()=>setTripDetail(null)} style={{background:"none",border:"none",color:"#666",fontSize:20,cursor:"pointer"}}>✕</button>
+          </div>
+          <div style={{fontSize:13,color:C.muted,marginBottom:10}}>{new Date(tripDetail.startedAt).toLocaleString("de-DE",{weekday:"short",day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"})}</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:12}}>
+            {[[`${Number(tripDetail.distanceKm||0).toLocaleString("de-DE",{minimumFractionDigits:1})} km`,"Strecke"],[fmtDur(tripDetail.durationS),"Dauer"],[tripDetail.avgKmh!=null?`${Math.round(tripDetail.avgKmh)} km/h`:"–","Ø"],
+              [tripDetail.maxKmh!=null?`${Math.round(tripDetail.maxKmh)} km/h`:"–","Max (privat)"],[fmtKmDe(tripDetail.startKm),"Start-km"],[fmtKmDe(tripDetail.endKm),"End-km"]].map(([v,l])=>(
+              <div key={l} style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:"8px",textAlign:"center"}}>
+                <div style={{fontWeight:800,color:C.white,fontSize:15}}>{v}</div><div style={{fontSize:12,color:C.muted}}>{l}</div>
+              </div>
+            ))}
+          </div>
+          {tripDetail.route ? <TripRouteMap route={tripDetail.route} height={260}/> : <div style={{fontSize:13,color:C.muted}}>Für diese Fahrt wurde keine Strecke gespeichert.</div>}
+          <button className="btn ghost" style={{width:"100%",marginTop:14,color:C.red}} onClick={()=>deleteTrip(tripDetail)}>🗑 Fahrt löschen</button>
+        </div>
+      </div>
+    )}
+    {tripSettingsEdit && (
+      <div className="overlay" onClick={e=>{if(e.target===e.currentTarget)setTripSettingsEdit(null);}}>
+        <div className="sheet">
+          <div style={{fontFamily:"'Inter',sans-serif",fontSize:20,fontWeight:800,color:C.white,marginBottom:6}}>🛡️ Kilometergrenze der Versicherung</div>
+          <div style={{fontSize:13,color:C.muted,marginBottom:14,lineHeight:1.5}}>Viele Oldtimer- und Liebhaberpolicen begrenzen die jährliche Fahrleistung. Die App warnt ab 80 %.</div>
+          <div style={{fontSize:14,fontWeight:700,color:C.muted,marginBottom:6}}>Jährliche Kilometergrenze</div>
+          <input className="inp" inputMode="numeric" placeholder="z. B. 3000 — leer = keine Grenze" style={{marginBottom:12}} value={tripSettingsEdit.kmLimit}
+            onChange={e=>setTripSettingsEdit(p=>({...p,kmLimit:e.target.value.replace(/[^0-9]/g,"")}))}/>
+          <div style={{fontSize:14,fontWeight:700,color:C.muted,marginBottom:6}}>Beginn der Versicherungsperiode</div>
+          <input className="inp" type="date" style={{marginBottom:12}} value={tripSettingsEdit.periodStart||""}
+            onChange={e=>setTripSettingsEdit(p=>({...p,periodStart:e.target.value}))}/>
+          <div style={{fontSize:14,fontWeight:700,color:C.muted,marginBottom:6}}>Kilometerstand zu Periodenbeginn (optional)</div>
+          <input className="inp" inputMode="numeric" placeholder="genauer: zählt auch Fahrten ohne App" style={{marginBottom:16}} value={tripSettingsEdit.periodStartKm}
+            onChange={e=>setTripSettingsEdit(p=>({...p,periodStartKm:e.target.value.replace(/[^0-9]/g,"")}))}/>
+          <button className="btn" style={{width:"100%"}} onClick={saveTripSettings}>Speichern ✓</button>
+        </div>
+      </div>
+    )}
+  </>);
 
   // ── Gesuche ("Ich suche") ──
   const openWantedForm = (opts={}) => {
@@ -8381,6 +8799,53 @@ Regeln:
                   </div>
                 )
               },
+              ...(isOwn ? [{
+                id:"trips", icon:"🚗", label:"Fahrten", count:(tripData[v.id]?.trips||[]).length,
+                action:()=>startTrip(v.id), actionLabel:"▶ GO",
+                content:(()=>{
+                  const td = tripData[v.id];
+                  if(!td) return <div style={{padding:"16px",textAlign:"center",color:C.muted,fontSize:14}}>Lädt…</div>;
+                  const yearStart = new Date(new Date().getFullYear(),0,1);
+                  const yearTrips = (td.trips||[]).filter(t=>new Date(t.startedAt)>=yearStart);
+                  const yearKm = yearTrips.reduce((a,t)=>a+Number(t.distanceKm||0),0);
+                  const u = td.usage;
+                  return (
+                    <div>
+                      <button onClick={()=>startTrip(v.id)} style={{width:"100%",margin:"10px 0",padding:"14px",borderRadius:12,border:"none",background:C.green,color:"#04130a",fontSize:18,fontWeight:900,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+                        ▶ GO — Fahrt starten
+                      </button>
+                      <div style={{display:"flex",gap:8,marginBottom:10}}>
+                        <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{fmtKmDe(yearKm)} km</div><div style={{fontSize:12,color:C.muted}}>{new Date().getFullYear()} per App</div></div>
+                        <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{yearTrips.length}</div><div style={{fontSize:12,color:C.muted}}>Fahrten</div></div>
+                      </div>
+                      <div style={{background:C.black,border:`1px solid ${u&&u.percent>=100?C.red:u&&u.percent>=80?C.amber:C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:10}}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:u?6:0}}>
+                          <span style={{fontSize:14,fontWeight:700,color:C.white}}>🛡️ Kilometergrenze</span>
+                          <button onClick={()=>setTripSettingsEdit({vehicleId:v.id, kmLimit:td.settings?.kmLimit!=null?String(td.settings.kmLimit):"", periodStart:td.settings?.periodStart||"", periodStartKm:td.settings?.periodStartKm!=null?String(td.settings.periodStartKm):""})}
+                            style={{background:"none",border:"none",color:C.gold,fontSize:13,fontWeight:700,cursor:"pointer"}}>{u?"Ändern":"Einstellen"}</button>
+                        </div>
+                        {u ? (<>
+                          <div style={{height:8,background:"#222",borderRadius:99,overflow:"hidden"}}><div style={{width:`${Math.min(100,u.percent)}%`,height:"100%",background:u.percent>=100?C.red:u.percent>=80?C.amber:C.green}}/></div>
+                          <div style={{fontSize:13,color:C.white,marginTop:6}}>{fmtKmDe(u.used)} von {fmtKmDe(u.limit)} km · {u.remaining>=0?`noch ${fmtKmDe(u.remaining)} km`:`${fmtKmDe(-u.remaining)} km drüber`}</div>
+                          <div style={{fontSize:12,color:C.muted,marginTop:2}}>Periode {fmtDate(u.periodStart)} – {fmtDate(u.periodEnd)} · {u.source==="odometer"?"aus dem Kilometerstand":"nur per App erfasste Fahrten"}</div>
+                          {u.percent>=100&&<div style={{fontSize:13,color:C.red,marginTop:6}}>⚠ Limit überschritten — bitte die Versicherung informieren.</div>}
+                        </>) : <div style={{fontSize:13,color:C.muted}}>Keine Grenze hinterlegt.</div>}
+                      </div>
+                      {(td.trips||[]).length===0
+                        ? <div style={{padding:"12px",textAlign:"center",color:C.muted,fontSize:14}}>Noch keine Fahrten — mit GO wird die Strecke per GPS gezählt.</div>
+                        : (td.trips||[]).map(t=>(
+                          <div key={t.id} onClick={()=>openTripDetail(v.id,t)} style={{padding:"10px 0",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",gap:10}}>
+                            <div style={{minWidth:0}}>
+                              <div style={{fontWeight:700,fontSize:14,color:C.white}}>{t.title||"Fahrt"} {t.hasRoute&&<span style={{fontSize:12,color:C.muted}}>· 🗺️</span>}</div>
+                              <div style={{fontSize:12,color:C.muted}}>{fmtDate(t.startedAt)} · {fmtDur(t.durationS)}{t.avgKmh!=null?` · Ø ${Math.round(t.avgKmh)} km/h`:""}</div>
+                            </div>
+                            <div style={{fontWeight:800,color:C.gold,whiteSpace:"nowrap"}}>{Number(t.distanceKm||0).toLocaleString("de-DE",{minimumFractionDigits:1})} km</div>
+                          </div>
+                        ))}
+                    </div>
+                  );
+                })()
+              }] : []),
               {
                 id:"logbook", icon:"📋", label:"Service & Dokumente", count:vLog.length+(vehicleDocuments[v.id]||[]).length+(isOwn?(legalCases[v.id]||[]).length:0),
                 content:(
@@ -10257,6 +10722,7 @@ Regeln:
           )}
 
           {renderWantedSheet()}
+          {renderTripOverlays()}
 
           {/* ── Dokumenten-Scanner: Historie digitalisieren (Wartung/Reparatur/
                Rechnung/Versicherung) — muss INNERHALB des vehicle-Screen-Blocks
@@ -13898,6 +14364,7 @@ Regeln:
       )}
 
       {renderWantedSheet()}
+      {renderTripOverlays()}
       {renderTabBar()}
     </div>
   );

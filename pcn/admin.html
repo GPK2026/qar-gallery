@@ -2470,7 +2470,7 @@ async function runFullDiagnostics(){
     // Schlüssel müssen sie gesperrt sein.
     for(const [tbl,label] of [["logbook","Logbuch"],["vehicle_documents","Dokumentenablage"],["crm_notes","CRM-Notizen"],
                               ["threads","Chats"],["messages","Nachrichten"],["message_reactions","Reaktionen"],["wanted_ads","Gesuche"],
-                              ["users","Mitgliederprofile"],["vehicle_transfers","Übertragungen"]]){
+                              ["users","Mitgliederprofile"],["vehicle_transfers","Übertragungen"],["vehicle_trips","Fahrten"],["vehicle_trip_settings","Km-Grenzen"]]){
       const r = await apiPublic(`${tbl}?select=id&limit=1`);
       check(r?.error?{}:{error:"mit dem öffentlichen Schlüssel lesbar"}, `${label} gesperrt (nur über Server-Funktion)`);
     }

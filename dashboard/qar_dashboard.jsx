@@ -84,6 +84,13 @@ const INITIAL={
   dd_status:{},goals_done:{},
   journal:[
     {
+      id:"J_20261210b",
+      date:"10. Dezember 2026",
+      type:"milestone",
+      title:"Neu: Fahrten mit GPS-Kilometerzähler (GO)",
+      text:"🚗 In der Fahrzeugakte: Abschnitt „Fahrten“ mit großem GO-Knopf. Start-km eingeben, losfahren: Geschwindigkeit, Strecke, mitlaufender Kilometerstand, Fahrzeit, Max. STOP mit Bestätigung.\n✅ Nach der Fahrt: Kilometerstand der Akte aktualisieren, Logbuch-Eintrag „Fahrt“, Strecke optional als Karte speichern.\n✅ Fahrtenliste mit Detail und Karte; Kilometergrenze der Versicherung mit Fortschrittsbalken und Warnung ab 80 %.\n✅ Unterbrochene Fahrt (App geschlossen, Akku) wird beim nächsten Öffnen zum Fortsetzen angeboten. Bildschirm bleibt während der Fahrt an.\n🔒 vehicle_trips / vehicle_trip_settings für anon gesperrt, Zugriff nur über pcn-secure (v13), nur Eigentümer; im Health-Check ergänzt.\n🧪 Server-Tests 120/120 (neu 19 für Fahrten), UI-Tests 27/27, GPS-Fahrt im Browser simuliert.\nHinweis: GPS-Strecke ±1–3 %, kein geeichter Tacho.",
+    },
+    {
       id:"J_20261210",
       date:"10. Dezember 2026",
       type:"update",

@@ -787,6 +787,35 @@ const PCN_STORAGE = (() => {
       if(res.error) return { error: res.error };
       return { data: res.data.user };
     },
+    // ── Fahrten (GPS-Kilometerzähler) — über pcn-secure, nur Eigentümer ──
+    async tripList(vehicleId) {
+      if(!sessionToken()) return { data: null };
+      const res = await secureApi("tripList", { st: sessionToken(), vehicleId });
+      if(res.error) return { error: res.error };
+      return { data: res.data };
+    },
+    async tripGet(tripId) {
+      const res = await secureApi("tripGet", { st: sessionToken(), tripId });
+      if(res.error) return { error: res.error };
+      return { data: res.data.trip };
+    },
+    async tripSave(vehicleId, trip, opts={}) {
+      const res = await secureApi("tripSave", { st: sessionToken(), vehicleId, trip,
+        updateOdometer: !!opts.updateOdometer, addLogbook: !!opts.addLogbook });
+      if(res.error) return { error: res.error };
+      return { data: res.data };
+    },
+    async tripDelete(tripId) {
+      const res = await secureApi("tripDelete", { st: sessionToken(), tripId });
+      if(res.error) return { error: res.error };
+      return { data: true };
+    },
+    async tripSettingsSave(vehicleId, settings) {
+      const res = await secureApi("tripSettingsSave", { st: sessionToken(), vehicleId,
+        kmLimit: settings.kmLimit ?? null, periodStart: settings.periodStart || null, periodStartKm: settings.periodStartKm ?? null });
+      if(res.error) return { error: res.error };
+      return { data: res.data };
+    },
     async deleteOwnGuestAccount() {
       const res = await secureApi("accountDelete", { st: sessionToken() });
       if(res.error) return { error: res.error };
@@ -1684,6 +1713,13 @@ function guard(label, fn){
       record: guard("pointEvents.record", (uid,type,refId,points) => db.recordPointEvent(uid,type,refId,points)),
       list: (uid) => db.getPointEvents(uid),
       syncTotal: guard("pointEvents.syncTotal", (uid,total) => db.syncTotalPoints(uid,total)),
+    },
+    trips: {
+      list:   (vid)              => db.tripList ? db.tripList(vid) : Promise.resolve({data:null}),
+      get:    (tid)              => db.tripGet ? db.tripGet(tid) : Promise.resolve({data:null}),
+      save:   guard("trips.save",   (vid, trip, opts) => db.tripSave(vid, trip, opts)),
+      remove: guard("trips.remove", (tid)             => db.tripDelete(tid)),
+      saveSettings: guard("trips.saveSettings", (vid, st) => db.tripSettingsSave(vid, st)),
     },
     wanted: {
       list:   () => db.listWantedAds ? db.listWantedAds() : Promise.resolve({data:[]}),
