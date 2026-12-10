@@ -1,0 +1,16 @@
+import { tables } from "./mock.ts";
+import { tok } from "./token.ts";
+import { handler } from "./.build/pcn-secure.ts";
+const A = "11111111-1111-4111-8111-111111111111", Bu = "22222222-2222-4222-8222-222222222222";
+const T: Record<string, string> = { A: await tok(A), Bu: await tok(Bu) };
+tables.users = [{ id: A, name: "Alice" }, { id: Bu, name: "Bob" }];
+tables.vehicles = [{ id: "V1", user_id: A }, { id: "V2", user_id: Bu }]; tables.wanted_ads = [];
+const call = async (body: any) => { const r = await handler(new Request("http://x", { method: "POST", body: JSON.stringify(body) })); return [r.status, await r.json()]; };
+const ok = (c: boolean, m: string) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) Deno.exitCode = 1; };
+let [s, d]: any = await call({ action: "wantedList" }); ok(s === 401, "list ohne Sitzung 401");
+[s, d] = await call({ action: "wantedSave", st: T.A, ad: { category: "felgen_reifen", description: "Fuchs", budget: "2500", vehicleId: "V1" } }); ok(s === 200 && d.ad.vehicleId === "V1", "anlegen");
+const id = d.ad.id;
+[s, d] = await call({ action: "wantedSave", st: T.A, ad: { description: "x", vehicleId: "V2" } }); ok(d.ad.vehicleId === null, "fremdes Fahrzeug entfernt");
+[s, d] = await call({ action: "wantedSave", st: T.Bu, ad: { id, description: "hack" } }); ok(s === 403, "fremd ändern verboten");
+[s, d] = await call({ action: "wantedDelete", st: T.Bu, adId: id }); ok(s === 403, "fremd löschen verboten");
+[s, d] = await call({ action: "wantedList", st: T.Bu }); ok(d.ads.length === 2, "Liste für Mitglied");

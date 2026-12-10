@@ -1,0 +1,49 @@
+name: Tests
+
+# Läuft bei jedem Push und Pull Request auf main, wenn App, Konsole,
+# Dashboard, Server-Funktionen oder Tests geändert wurden.
+# Testet ausschließlich gegen eine simulierte Datenbank — nie gegen echte Daten.
+
+on:
+  push:
+    branches: [main]
+    paths: ["pcn/**", "dashboard/**", "tests/**", ".github/workflows/tests.yml", ".github/scripts/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build aktuell?
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: tests } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: tests/package-lock.json }
+      - run: npm ci --ignore-scripts
+      - run: npm run check-build
+
+  edge:
+    name: Server-Funktionen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: v2.x }
+      - run: bash tests/edge/run.sh
+
+  ui:
+    name: Oberfläche (Playwright)
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: tests } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: tests/package-lock.json }
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: ui-screenshots, path: tests/ui/out/, retention-days: 7 }

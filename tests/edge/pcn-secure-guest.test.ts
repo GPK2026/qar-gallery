@@ -1,0 +1,15 @@
+import { tables } from "./mock.ts";
+import { handler } from "./.build/pcn-secure.ts";
+tables.users = [{ id: "m1", email: "member@x.de", role: "member", name: "M" }]; tables.user_credentials = [];
+const call = async (body: any) => { const r = await handler(new Request("http://x", { method: "POST", body: JSON.stringify(body) })); return [r.status, await r.json()]; };
+const ok = (c: boolean, m: string) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) Deno.exitCode = 1; };
+const K1 = "a".repeat(64), K2 = "b".repeat(64);
+let [s, d]: any = await call({ action: "guestContact", email: "gast@x.de", deviceKey: K1 }); ok(s === 400, "ohne Zustimmung abgelehnt");
+[s, d] = await call({ action: "guestContact", email: "gast@x.de", deviceKey: "kurz", contactAccepted: true }); ok(s === 400, "ungültiger Geräteschlüssel abgelehnt");
+[s, d] = await call({ action: "guestContact", email: "gast@x.de", name: "Gast", deviceKey: K1, contactAccepted: true, marketingOptIn: true }); ok(s === 200 && d.user.role === "guest" && typeof d.st === "string", "Gast angelegt + Sitzung");
+const gid = d.user.id;
+ok(tables.user_credentials.length === 1 && !tables.user_credentials[0].pw_hash.includes(K1), "Geräteschlüssel nur als Hash gespeichert");
+[s, d] = await call({ action: "guestContact", email: "GAST@x.de", deviceKey: K1, contactAccepted: true }); ok(s === 200 && d.user.id === gid, "gleiches Gerät → gleicher Gast");
+[s, d] = await call({ action: "guestContact", email: "gast@x.de", deviceKey: K2, contactAccepted: true }); ok(s === 409, "anderes Gerät → kein Zugriff auf Gast-Chats");
+[s, d] = await call({ action: "guestContact", email: "member@x.de", deviceKey: K1, contactAccepted: true }); ok(s === 409, "Mitglieds-E-Mail nicht als Gast nutzbar");
+[s, d] = await call({ action: "chatList", st: "x" }); ok(s === 400, "pcn-secure kennt keine Chat-Aktionen");

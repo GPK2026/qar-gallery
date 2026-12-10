@@ -1,0 +1,1 @@
+{"presets":[["@babel/preset-react",{"runtime":"classic"}]],"plugins":[["@babel/plugin-transform-modules-umd",{"globals":{"react":"React"},"exactGlobals":true}]],"compact":true,"comments":true}

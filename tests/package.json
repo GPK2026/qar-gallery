@@ -1,0 +1,20 @@
+{
+  "name": "qar-gallery-tests",
+  "private": true,
+  "description": "Build und Tests für PCN-App, Admin-Konsole und Dashboard",
+  "scripts": {
+    "build": "bash build.sh",
+    "check-build": "bash build.sh --check",
+    "test:edge": "bash edge/run.sh",
+    "test:ui": "node ui/run.js"
+  },
+  "devDependencies": {
+    "@babel/cli": "8.1.5",
+    "@babel/core": "8.1.5",
+    "@babel/plugin-transform-modules-umd": "8.1.5",
+    "@babel/preset-react": "8.1.5",
+    "playwright": "1.63.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

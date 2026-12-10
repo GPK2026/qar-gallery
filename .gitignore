@@ -5,3 +5,6 @@ pcn/pcn_config.js
 pcn_local_test.html
 *.env
 .env.*
+tests/node_modules
+tests/edge/.build/
+tests/ui/out/
