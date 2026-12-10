@@ -14,3 +14,8 @@ revoke all on public.threads, public.messages, public.message_reactions from ano
 grant all on public.threads, public.messages, public.message_reactions to service_role;
 -- bestehende Policies nur noch für service_role:
 -- alter policy <name> on public.threads to service_role;  (je Tabelle, siehe pg_policies)
+
+-- 10.12.2026: Zugangsdaten an Konten koppeln (Test-Gäste des Health-Checks
+-- und gelöschte Konten hinterlassen keine verwaisten Einträge mehr)
+alter table public.user_credentials add constraint user_credentials_user_fk
+  foreign key (user_id) references public.users(id) on delete cascade;

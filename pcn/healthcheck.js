@@ -56,6 +56,54 @@ async function q(path, opts = {}) {
   }
 }
 
+async function fn(name, body) {
+  try {
+    const r = await fetch(`${SB_URL}/functions/v1/${name}`, { method: "POST", headers: H, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    return r.ok ? { data: d } : { error: d.error || `HTTP ${r.status}`, status: r.status };
+  } catch (e) { return { error: e.message }; }
+}
+
+async function chatEndToEnd() {
+  const stamp = Date.now();
+  const key = () => Array.from(crypto.getRandomValues(new Uint8Array(32))).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const mk = (n) => fn("pcn-secure", { action: "guestContact", name: "Healthcheck", email: `healthcheck-chat${n}-${stamp}@qar.invalid`, deviceKey: key(), contactAccepted: true });
+  const a = await mk(1), b = await mk(2), c = await mk(3);
+  const ids = [a, b, c].map((x) => x.data?.user?.id).filter(Boolean);
+  if (ids.length < 3) { bad("Chat E2E: Gast-Sitzung (guestContact)", a.error || b.error || c.error); }
+  else {
+    ok("Chat E2E: Gast-Sitzung (guestContact)");
+    let tid = null;
+    try {
+      const t = await fn("pcn-data", { action: "chatCreate", st: a.data.st, participants: [ids[0], ids[1]], vehicleName: "Healthcheck" });
+      tid = t.data?.thread?.id;
+      tid ? ok("Chat E2E: Chat anlegen") : bad("Chat E2E: Chat anlegen", t.error);
+      if (tid) {
+        const m = await fn("pcn-data", { action: "chatSend", st: a.data.st, threadId: tid, text: "Healthcheck" });
+        m.data?.message ? ok("Chat E2E: Nachricht senden") : bad("Chat E2E: Nachricht senden", m.error);
+        const l = await fn("pcn-data", { action: "chatList", st: b.data.st });
+        (l.data?.threads || []).some((x) => x.id === tid && x.messages.some((y) => y.text === "Healthcheck"))
+          ? ok("Chat E2E: Empfänger liest Nachricht") : bad("Chat E2E: Empfänger liest Nachricht", l.error || "nicht gefunden");
+        const r = await fn("pcn-data", { action: "chatMarkRead", st: b.data.st, threadId: tid });
+        r.data?.ok ? ok("Chat E2E: als gelesen markieren") : bad("Chat E2E: als gelesen markieren", r.error);
+        const x = await fn("pcn-data", { action: "chatSend", st: c.data.st, threadId: tid, text: "fremd" });
+        x.status === 403 ? ok("Chat E2E: Fremder kann nicht schreiben") : bad("Chat E2E: Fremder kann nicht schreiben", x.error || "wurde zugelassen");
+        const g = await fn("pcn-data", { action: "chatGet", st: c.data.st, threadId: tid });
+        g.data && g.data.thread === null ? ok("Chat E2E: Fremder kann nicht lesen") : bad("Chat E2E: Fremder kann nicht lesen", g.error || "lesbar");
+        const n = await fn("pcn-data", { action: "chatList", st: "kaputt.token" });
+        n.status === 401 ? ok("Chat E2E: ohne gültige Sitzung abgelehnt") : bad("Chat E2E: ohne gültige Sitzung abgelehnt", n.error || "zugelassen");
+      }
+    } finally {
+      if (tid) {
+        const d = await fn("pcn-data", { action: "chatDelete", st: a.data.st, threadId: tid });
+        d.data?.ok ? ok("Chat E2E: Chat löschen") : bad("Chat E2E: Chat löschen", d.error);
+      }
+    }
+  }
+  // Test-Gäste entfernen (Zugangsdaten werden per Fremdschlüssel mitgelöscht)
+  for (const id of ids) await q(`users?id=eq.${id}`, { method: "DELETE" }).catch(() => {});
+}
+
 
 // Räumt alle Spuren eines Testlaufs weg. Wird auch bei Fehlern aufgerufen —
 // sonst tauchen Testnutzer und -chats in der Admin-Console auf.
@@ -244,6 +292,12 @@ async function cleanupOldTestData() {
     // Aufräumen — muss immer laufen, auch wenn oben etwas fehlschlug
     await cleanupTestUser(uid, testId);
   }
+
+  // ── 2b. Chat Ende-zu-Ende über die Server-Funktionen ──
+  // Zwei Test-Gäste (pcn-secure → guestContact) schreiben sich über pcn-data:
+  // anlegen, senden, lesen, Fremdzugriff, löschen. Prüft den echten Live-Weg
+  // inkl. Sitzungs-Token. Danach werden die Test-Gäste wieder entfernt.
+  await chatEndToEnd();
 
   // ── 3. Sicherheit: liegt ein echter service_role-Key im Client? ──
   //
