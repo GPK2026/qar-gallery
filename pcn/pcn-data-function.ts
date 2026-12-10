@@ -164,7 +164,17 @@ Deno.serve(async (req: Request) => {
       const { data } = await db.from("threads").select("*").eq("id", threadId).maybeSingle();
       return data;
     };
-    const isParticipant = (t: any) => (t?.participants || []).includes(uid);
+    // Club-Kanal: gehört allen Mitgliedern und Admins — unabhängig von der
+    // gespeicherten Teilnehmerliste (die nur beim Rundschreiben aktualisiert wird).
+    let clubMemberCache: boolean | null = null;
+    const isClubMember = async () => {
+      if (clubMemberCache === null) {
+        const u = await getUser(uid);
+        clubMemberCache = !!u && (u.role === "member" || u.is_admin === true);
+      }
+      return clubMemberCache;
+    };
+    const canAccess = async (t: any) => !!t && (t.id === CLUB_CHANNEL_ID ? await isClubMember() : (t.participants || []).includes(uid));
     const ensureAdminThread = async (userId: string) => {
       const id = adminThreadId(userId);
       const t = await loadThread(id);
@@ -229,13 +239,20 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await db.from("threads").select("*,messages(*)").contains("participants", [uid])
         .order("created_at", { ascending: false }).limit(200);
       if (error) throw new Error(error.message);
-      return json({ threads: (data || []).map(fmtThread) });
+      let list = data || [];
+      const inClub = list.some((t: any) => t.id === CLUB_CHANNEL_ID);
+      if (inClub && !(await isClubMember())) list = list.filter((t: any) => t.id !== CLUB_CHANNEL_ID);
+      if (!inClub && (await isClubMember())) {
+        const { data: club } = await db.from("threads").select("*,messages(*)").eq("id", CLUB_CHANNEL_ID).maybeSingle();
+        if (club) list = [club, ...list];
+      }
+      return json({ threads: list.map(fmtThread) });
     }
 
     if (action === "chatGet") {
       if (!isUuid(b.threadId)) return json({ error: "Chat fehlt" }, 400);
       const { data } = await db.from("threads").select("*,messages(*)").eq("id", b.threadId).maybeSingle();
-      if (!data || !isParticipant(data)) return json({ thread: null });
+      if (!data || !(await canAccess(data))) return json({ thread: null });
       return json({ thread: fmtThread(data) });
     }
 
@@ -259,8 +276,7 @@ Deno.serve(async (req: Request) => {
       const text = str(b.text, MAX_TEXT);
       if (!text) return json({ error: "Nachricht fehlt" }, 400);
       const t = await loadThread(b.threadId);
-      if (!t || !isParticipant(t)) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
-      if (t.id === CLUB_CHANNEL_ID) return json({ error: "Im Club-Kanal schreibt nur der Vorstand" }, 403);
+      if (!(await canAccess(t))) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
       // "system" = Hinweiszeile im eigenen Chat (z. B. "Kontakt über QAR-ID …")
       const asSystem = b.system === true;
       const { data, error } = await db.from("messages").insert({
@@ -273,7 +289,7 @@ Deno.serve(async (req: Request) => {
     if (action === "chatMarkRead") {
       if (!isUuid(b.threadId)) return json({ error: "Chat fehlt" }, 400);
       const t = await loadThread(b.threadId);
-      if (!t || !isParticipant(t)) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
+      if (!(await canAccess(t))) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
       const { error } = await db.from("messages").update({ read: true, read_at: new Date().toISOString() })
         .eq("thread_id", t.id).neq("from_id", uid);
       if (error) throw new Error(error.message);
@@ -283,7 +299,7 @@ Deno.serve(async (req: Request) => {
     if (action === "chatDelete") {
       if (!isUuid(b.threadId)) return json({ error: "Chat fehlt" }, 400);
       const t = await loadThread(b.threadId);
-      if (!t || !isParticipant(t)) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
+      if (!(await canAccess(t))) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
       if (t.id === CLUB_CHANNEL_ID) return json({ error: "Der Club-Kanal kann nicht gelöscht werden" }, 403);
       const { data: ids } = await db.from("messages").select("id").eq("thread_id", t.id);
       const msgIds = (ids || []).map((x: any) => x.id);
@@ -310,7 +326,7 @@ Deno.serve(async (req: Request) => {
       const { data: m } = await db.from("messages").select("id,thread_id").eq("id", b.messageId).maybeSingle();
       if (!m) return json({ error: "Nachricht nicht gefunden" }, 404);
       const t = await loadThread(m.thread_id);
-      if (!t || !isParticipant(t)) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
+      if (!(await canAccess(t))) return json({ error: "Kein Zugriff auf diesen Chat" }, 403);
       await db.from("message_reactions").delete().eq("message_id", m.id).eq("user_id", uid);
       if (action === "reactRemove") return json({ ok: true });
       const emoji = str(b.emoji, EMOJI_MAX);
@@ -323,7 +339,7 @@ Deno.serve(async (req: Request) => {
     if (action === "reactList") {
       if (!isUuid(b.threadId)) return json({ error: "Chat fehlt" }, 400);
       const t = await loadThread(b.threadId);
-      if (!t || !isParticipant(t)) return json({ reactions: [] });
+      if (!(await canAccess(t))) return json({ reactions: [] });
       const { data: ids } = await db.from("messages").select("id").eq("thread_id", t.id);
       const msgIds = (ids || []).map((x: any) => x.id);
       if (!msgIds.length) return json({ reactions: [] });
