@@ -3840,6 +3840,46 @@ function PCNInner() {
     if(section==="trips") loadTrips(vid);
   };
   const isOpen = (vid, section) => !!openSections[vid+"_"+section];
+  // Ein Akkordeon-Abschnitt der Fahrzeugakte
+  const renderAccSec = (v, sec) => {
+              const isEmergency = sec.id==="emergency";
+              return (
+              <div key={sec.id} id={`sec-${v.id}-${sec.id}`} className="acc-box" style={{scrollMarginTop:70,background:C.card,
+                border:isOpen(v.id,sec.id)?`2px solid ${C.blue}`:isEmergency?`1.5px solid ${C.red}77`:`1px solid ${C.border}`,
+                borderRadius:12,marginBottom:10,overflow:"hidden",
+                boxShadow:isOpen(v.id,sec.id)?`0 0 0 3px ${C.blue}26`:isEmergency?`0 0 0 1px ${C.red}22`:"none",
+                transition:"border-color .15s, box-shadow .15s"}}>
+                {/* Accordion header */}
+                <button onClick={()=>toggleSection(v.id, sec.id)}
+                  style={{width:"100%",background:"none",border:"none",padding:"14px 16px",cursor:"pointer",display:"flex",alignItems:"center",gap:10,fontFamily:"'Inter',sans-serif"}}>
+                  {isEmergency?(
+                    <span style={{width:26,height:26,borderRadius:7,background:C.red,flexShrink:0,
+                      display:"flex",alignItems:"center",justifyContent:"center",boxShadow:`0 1px 4px ${C.red}55`}}>
+                      <span style={{fontSize:15,color:"#fff",fontWeight:900,lineHeight:1}}>✚</span>
+                    </span>
+                  ):(
+                    <span style={{fontSize:18,flexShrink:0}}>{sec.icon}</span>
+                  )}
+                  <span style={{fontWeight:700,fontSize:15,color:C.white,flex:1,textAlign:"left",display:"flex",alignItems:"center",gap:8}}>{sec.label}{sec.alert&&<RedDot title={sec.alertTitle||"Offene Punkte"}/>}</span>
+                  {sec.count>0&&<span style={{background:C.black,borderRadius:99,padding:"2px 8px",fontSize:13,fontWeight:700,color:C.muted,flexShrink:0}}>{sec.count}</span>}
+                  <span style={{fontSize:16,color:C.muted,flexShrink:0,transition:"transform .2s",
+                    transform:isOpen(v.id,sec.id)?"rotate(180deg)":"rotate(0deg)"}}>▾</span>
+                </button>
+                {/* Accordion body */}
+                {isOpen(v.id,sec.id)&&(
+                  <div style={{padding:"0 16px 14px",borderTop:`1px solid ${C.border}`}}>
+                    {sec.action&&(
+                      <button onClick={sec.action}
+                        style={{width:"100%",background:C.red,border:"none",borderRadius:8,padding:"9px 12px",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",marginTop:12,marginBottom:4,fontFamily:"'Inter',sans-serif"}}>
+                        {sec.actionLabel}
+                      </button>
+                    )}
+                    {sec.content}
+                  </div>
+                )}
+              </div>
+              );
+  };
   const [profileImgUploading, setProfileImgUploading] = useState(false);
   const [newsState, setNewsState] = useState(()=>{
     try { return JSON.parse(store.getItem("pcn_news_state")||"{}"); } catch(e){ return {}; }
@@ -8844,6 +8884,57 @@ Regeln:
             );
           })()}
 
+          {/* ── Fahrten (GO / Tripmaster) — ganz oben, vor QR-Code & Aktionen ── */}
+          {isOwn&&renderAccSec(v, {
+                id:"trips", icon:"🚗", label:"Fahrten", count:(tripData[v.id]?.trips||[]).length,
+                content:(()=>{
+                  const td = tripData[v.id];
+                  if(!td) return <div style={{padding:"16px",textAlign:"center",color:C.muted,fontSize:14}}>Lädt…</div>;
+                  const yearStart = new Date(new Date().getFullYear(),0,1);
+                  const yearTrips = (td.trips||[]).filter(t=>new Date(t.startedAt)>=yearStart);
+                  const yearKm = yearTrips.reduce((a,t)=>a+Number(t.distanceKm||0),0);
+                  const u = td.usage;
+                  return (
+                    <div>
+                      <button onClick={()=>startTrip(v.id)} style={{width:"100%",margin:"10px 0",padding:"14px",borderRadius:12,border:"none",background:C.green,color:"#04130a",fontSize:18,fontWeight:900,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+                        ▶ GO — Fahrt starten
+                      </button>
+                      <button onClick={()=>{ loadTrips(v.id); setTripmasterFor(v.id); }} style={{width:"100%",margin:"0 0 10px",padding:"11px",borderRadius:12,border:`1px solid ${C.gold}`,background:"transparent",color:C.gold,fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+                        🏁 Tripmaster (Rallye)
+                      </button>
+                      <div style={{display:"flex",gap:8,marginBottom:10}}>
+                        <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{fmtKmDe(yearKm)} km</div><div style={{fontSize:12,color:C.muted}}>{new Date().getFullYear()} per App</div></div>
+                        <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{yearTrips.length}</div><div style={{fontSize:12,color:C.muted}}>Fahrten</div></div>
+                      </div>
+                      <div style={{background:C.black,border:`1px solid ${u&&u.percent>=100?C.red:u&&u.percent>=80?C.amber:C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:10}}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:u?6:0}}>
+                          <span style={{fontSize:14,fontWeight:700,color:C.white}}>🛡️ Kilometergrenze</span>
+                          <button onClick={()=>setTripSettingsEdit({vehicleId:v.id, kmLimit:td.settings?.kmLimit!=null?String(td.settings.kmLimit):"", periodStart:td.settings?.periodStart||"", periodStartKm:td.settings?.periodStartKm!=null?String(td.settings.periodStartKm):""})}
+                            style={{background:"none",border:"none",color:C.gold,fontSize:13,fontWeight:700,cursor:"pointer"}}>{u?"Ändern":"Einstellen"}</button>
+                        </div>
+                        {u ? (<>
+                          <div style={{height:8,background:"#222",borderRadius:99,overflow:"hidden"}}><div style={{width:`${Math.min(100,u.percent)}%`,height:"100%",background:u.percent>=100?C.red:u.percent>=80?C.amber:C.green}}/></div>
+                          <div style={{fontSize:13,color:C.white,marginTop:6}}>{fmtKmDe(u.used)} von {fmtKmDe(u.limit)} km · {u.remaining>=0?`noch ${fmtKmDe(u.remaining)} km`:`${fmtKmDe(-u.remaining)} km drüber`}</div>
+                          <div style={{fontSize:12,color:C.muted,marginTop:2}}>Periode {fmtDate(u.periodStart)} – {fmtDate(u.periodEnd)} · {u.source==="odometer"?"aus dem Kilometerstand":"nur per App erfasste Fahrten"}</div>
+                          {u.percent>=100&&<div style={{fontSize:13,color:C.red,marginTop:6}}>⚠ Limit überschritten — bitte die Versicherung informieren.</div>}
+                        </>) : <div style={{fontSize:13,color:C.muted}}>Keine Grenze hinterlegt.</div>}
+                      </div>
+                      {(td.trips||[]).length===0
+                        ? <div style={{padding:"12px",textAlign:"center",color:C.muted,fontSize:14}}>Noch keine Fahrten — mit GO wird die Strecke per GPS gezählt.</div>
+                        : (td.trips||[]).map(t=>(
+                          <div key={t.id} onClick={()=>openTripDetail(v.id,t)} style={{padding:"10px 0",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",gap:10}}>
+                            <div style={{minWidth:0}}>
+                              <div style={{fontWeight:700,fontSize:14,color:C.white}}>{t.title||"Fahrt"} {t.hasRoute&&<span style={{fontSize:12,color:C.muted}}>· 🗺️</span>}</div>
+                              <div style={{fontSize:12,color:C.muted}}>{fmtDate(t.startedAt)} · {fmtDur(t.durationS)}{t.avgKmh!=null?` · Ø ${Math.round(t.avgKmh)} km/h`:""}</div>
+                            </div>
+                            <div style={{fontWeight:800,color:C.gold,whiteSpace:"nowrap"}}>{Number(t.distanceKm||0).toLocaleString("de-DE",{minimumFractionDigits:1})} km</div>
+                          </div>
+                        ))}
+                    </div>
+                  );
+                })()
+          })}
+
           {/* ── QR-Code & Aktionen — eigener Block ── */}
           {isOwn&&(
             <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,padding:"14px",marginBottom:14}}>
@@ -9175,56 +9266,6 @@ Regeln:
                   </div>
                 )
               },
-              ...(isOwn ? [{
-                id:"trips", icon:"🚗", label:"Fahrten", count:(tripData[v.id]?.trips||[]).length,
-                action:()=>startTrip(v.id), actionLabel:"▶ GO",
-                content:(()=>{
-                  const td = tripData[v.id];
-                  if(!td) return <div style={{padding:"16px",textAlign:"center",color:C.muted,fontSize:14}}>Lädt…</div>;
-                  const yearStart = new Date(new Date().getFullYear(),0,1);
-                  const yearTrips = (td.trips||[]).filter(t=>new Date(t.startedAt)>=yearStart);
-                  const yearKm = yearTrips.reduce((a,t)=>a+Number(t.distanceKm||0),0);
-                  const u = td.usage;
-                  return (
-                    <div>
-                      <button onClick={()=>startTrip(v.id)} style={{width:"100%",margin:"10px 0",padding:"14px",borderRadius:12,border:"none",background:C.green,color:"#04130a",fontSize:18,fontWeight:900,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
-                        ▶ GO — Fahrt starten
-                      </button>
-                      <button onClick={()=>{ loadTrips(v.id); setTripmasterFor(v.id); }} style={{width:"100%",margin:"0 0 10px",padding:"11px",borderRadius:12,border:`1px solid ${C.gold}`,background:"transparent",color:C.gold,fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
-                        🏁 Tripmaster (Rallye)
-                      </button>
-                      <div style={{display:"flex",gap:8,marginBottom:10}}>
-                        <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{fmtKmDe(yearKm)} km</div><div style={{fontSize:12,color:C.muted}}>{new Date().getFullYear()} per App</div></div>
-                        <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{yearTrips.length}</div><div style={{fontSize:12,color:C.muted}}>Fahrten</div></div>
-                      </div>
-                      <div style={{background:C.black,border:`1px solid ${u&&u.percent>=100?C.red:u&&u.percent>=80?C.amber:C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:10}}>
-                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:u?6:0}}>
-                          <span style={{fontSize:14,fontWeight:700,color:C.white}}>🛡️ Kilometergrenze</span>
-                          <button onClick={()=>setTripSettingsEdit({vehicleId:v.id, kmLimit:td.settings?.kmLimit!=null?String(td.settings.kmLimit):"", periodStart:td.settings?.periodStart||"", periodStartKm:td.settings?.periodStartKm!=null?String(td.settings.periodStartKm):""})}
-                            style={{background:"none",border:"none",color:C.gold,fontSize:13,fontWeight:700,cursor:"pointer"}}>{u?"Ändern":"Einstellen"}</button>
-                        </div>
-                        {u ? (<>
-                          <div style={{height:8,background:"#222",borderRadius:99,overflow:"hidden"}}><div style={{width:`${Math.min(100,u.percent)}%`,height:"100%",background:u.percent>=100?C.red:u.percent>=80?C.amber:C.green}}/></div>
-                          <div style={{fontSize:13,color:C.white,marginTop:6}}>{fmtKmDe(u.used)} von {fmtKmDe(u.limit)} km · {u.remaining>=0?`noch ${fmtKmDe(u.remaining)} km`:`${fmtKmDe(-u.remaining)} km drüber`}</div>
-                          <div style={{fontSize:12,color:C.muted,marginTop:2}}>Periode {fmtDate(u.periodStart)} – {fmtDate(u.periodEnd)} · {u.source==="odometer"?"aus dem Kilometerstand":"nur per App erfasste Fahrten"}</div>
-                          {u.percent>=100&&<div style={{fontSize:13,color:C.red,marginTop:6}}>⚠ Limit überschritten — bitte die Versicherung informieren.</div>}
-                        </>) : <div style={{fontSize:13,color:C.muted}}>Keine Grenze hinterlegt.</div>}
-                      </div>
-                      {(td.trips||[]).length===0
-                        ? <div style={{padding:"12px",textAlign:"center",color:C.muted,fontSize:14}}>Noch keine Fahrten — mit GO wird die Strecke per GPS gezählt.</div>
-                        : (td.trips||[]).map(t=>(
-                          <div key={t.id} onClick={()=>openTripDetail(v.id,t)} style={{padding:"10px 0",borderBottom:`1px solid ${C.border}`,cursor:"pointer",display:"flex",justifyContent:"space-between",gap:10}}>
-                            <div style={{minWidth:0}}>
-                              <div style={{fontWeight:700,fontSize:14,color:C.white}}>{t.title||"Fahrt"} {t.hasRoute&&<span style={{fontSize:12,color:C.muted}}>· 🗺️</span>}</div>
-                              <div style={{fontSize:12,color:C.muted}}>{fmtDate(t.startedAt)} · {fmtDur(t.durationS)}{t.avgKmh!=null?` · Ø ${Math.round(t.avgKmh)} km/h`:""}</div>
-                            </div>
-                            <div style={{fontWeight:800,color:C.gold,whiteSpace:"nowrap"}}>{Number(t.distanceKm||0).toLocaleString("de-DE",{minimumFractionDigits:1})} km</div>
-                          </div>
-                        ))}
-                    </div>
-                  );
-                })()
-              }] : []),
               {
                 id:"logbook", icon:"📋", label:"Service & Dokumente", count:vLog.length+(vehicleDocuments[v.id]||[]).length+(isOwn?(legalCases[v.id]||[]).length:0),
                 content:(
@@ -9528,45 +9569,7 @@ Regeln:
               },
             ];
 
-            return sections.map(sec=>{
-              const isEmergency = sec.id==="emergency";
-              return (
-              <div key={sec.id} id={`sec-${v.id}-${sec.id}`} className="acc-box" style={{scrollMarginTop:70,background:C.card,
-                border:isOpen(v.id,sec.id)?`2px solid ${C.blue}`:isEmergency?`1.5px solid ${C.red}77`:`1px solid ${C.border}`,
-                borderRadius:12,marginBottom:10,overflow:"hidden",
-                boxShadow:isOpen(v.id,sec.id)?`0 0 0 3px ${C.blue}26`:isEmergency?`0 0 0 1px ${C.red}22`:"none",
-                transition:"border-color .15s, box-shadow .15s"}}>
-                {/* Accordion header */}
-                <button onClick={()=>toggleSection(v.id, sec.id)}
-                  style={{width:"100%",background:"none",border:"none",padding:"14px 16px",cursor:"pointer",display:"flex",alignItems:"center",gap:10,fontFamily:"'Inter',sans-serif"}}>
-                  {isEmergency?(
-                    <span style={{width:26,height:26,borderRadius:7,background:C.red,flexShrink:0,
-                      display:"flex",alignItems:"center",justifyContent:"center",boxShadow:`0 1px 4px ${C.red}55`}}>
-                      <span style={{fontSize:15,color:"#fff",fontWeight:900,lineHeight:1}}>✚</span>
-                    </span>
-                  ):(
-                    <span style={{fontSize:18,flexShrink:0}}>{sec.icon}</span>
-                  )}
-                  <span style={{fontWeight:700,fontSize:15,color:C.white,flex:1,textAlign:"left",display:"flex",alignItems:"center",gap:8}}>{sec.label}{sec.alert&&<RedDot title={sec.alertTitle||"Offene Punkte"}/>}</span>
-                  {sec.count>0&&<span style={{background:C.black,borderRadius:99,padding:"2px 8px",fontSize:13,fontWeight:700,color:C.muted,flexShrink:0}}>{sec.count}</span>}
-                  <span style={{fontSize:16,color:C.muted,flexShrink:0,transition:"transform .2s",
-                    transform:isOpen(v.id,sec.id)?"rotate(180deg)":"rotate(0deg)"}}>▾</span>
-                </button>
-                {/* Accordion body */}
-                {isOpen(v.id,sec.id)&&(
-                  <div style={{padding:"0 16px 14px",borderTop:`1px solid ${C.border}`}}>
-                    {sec.action&&(
-                      <button onClick={sec.action}
-                        style={{width:"100%",background:C.red,border:"none",borderRadius:8,padding:"9px 12px",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",marginTop:12,marginBottom:4,fontFamily:"'Inter',sans-serif"}}>
-                        {sec.actionLabel}
-                      </button>
-                    )}
-                    {sec.content}
-                  </div>
-                )}
-              </div>
-              );
-            });
+            return sections.map(sec=>renderAccSec(v, sec));
           })()}
 
           {/* Phone — pulled from profile, with inline public/private toggle */}
