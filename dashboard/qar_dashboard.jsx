@@ -84,6 +84,13 @@ const INITIAL={
   dd_status:{},goals_done:{},
   journal:[
     {
+      id:"J_20261210c",
+      date:"10. Dezember 2026",
+      type:"milestone",
+      title:"Neu: Tripmaster für Rallyes",
+      text:"🏁 Im Abschnitt „Fahrten“: Tripmaster wie bei Oldtimer-/Gleichmäßigkeitsrallyes.\n✅ Gesamt- und Zwischenzähler mit 2 Nachkommastellen (10 m), großer Knopf „Zwischen Null“ mit Zeit seit Reset, Uhrzeit mit Sekunden, Geschwindigkeit.\n✅ Rückwärtszählen bei Verfahren, HALT (Zähler einfrieren), Korrektur ±10/±100 m.\n✅ Eichung: Eichstrecke laut Bordbuch fahren, Sollstrecke eintragen → Eichfaktor je Fahrzeug gespeichert (oder direkt eingeben).\n✅ Schnitt/GLP: Sollschnitt vorgeben, Start sofort oder zur vollen Minute; laufend Soll-Ist in Sekunden und Metern (grün/gelb/rot), Ø-Geschwindigkeit.\n✅ Stand bleibt bei Neuladen erhalten; am Ende optional als Fahrt speichern (zählt zur Kilometergrenze, Tacho-km bleibt).\nGrenze: GPS statt Radsensor — mit Eichung brauchbar für Training und Touristik-Wertungen, kein zugelassenes Messgerät.",
+    },
+    {
       id:"J_20261210b",
       date:"10. Dezember 2026",
       type:"milestone",

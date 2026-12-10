@@ -2808,6 +2808,247 @@ function TripRouteMap({route, height=220}){
   return <div ref={ref} style={{width:"100%",height,borderRadius:10,overflow:"hidden",position:"relative",zIndex:0,isolation:"isolate"}}/>;
 }
 
+// ─── Tripmaster (Rallye) ──────────────────────────────────────────────────
+// Wie ein Rallye-Tripmaster: Gesamt- und Zwischenzähler (2 Nachkommastellen),
+// Eichfaktor über eine Eichstrecke, Rückwärtszählen bei Verfahren, Halt,
+// Korrektur ±10/±100 m, Uhrzeit mit Sekunden und Schnitt-/GLP-Rechner
+// (Soll-Ist in Metern und Sekunden). GPS statt Radsensor: ±1–3 % ungeeicht,
+// mit Eichfaktor deutlich genauer — kein Ersatz für ein Messgerät bei Wertungen.
+const TM_KEY = (vid) => "pcn_tripmaster_" + vid;
+const TM_FACTOR_KEY = (vid) => "pcn_tm_factor_" + vid;
+const fmtTm = (m) => (Math.max(0,m)/1000).toLocaleString("de-DE",{minimumFractionDigits:2, maximumFractionDigits:2});
+// Reine Funktion: eine gefilterte GPS-Teilstrecke (Rohmeter) auf die Zähler anwenden.
+function tmApply(tm, rawM, nowMs){
+  if(!(rawM > 0)) return tm;
+  const n = {...tm, rawM:(tm.rawM||0)+rawM};
+  if(tm.calib?.active) n.calib = {...tm.calib, rawM:(tm.calib.rawM||0)+rawM};
+  if(tm.frozen) return n;
+  const d = rawM * (tm.factor||1) * (tm.dir===-1 ? -1 : 1);
+  n.total = Math.max(0, (tm.total||0) + d);
+  n.inter = Math.max(0, (tm.inter||0) + d);
+  if(tm.glp && nowMs >= tm.glp.startT) n.glp = {...tm.glp, distM: Math.max(0, (tm.glp.distM||0) + d)};
+  return n;
+}
+// Soll-Ist einer Gleichmäßigkeitsprüfung: + = zu früh (voraus), − = zu spät.
+function glpState(glp, nowMs){
+  if(!glp || !(glp.target > 0)) return null;
+  const elapsed = (nowMs - glp.startT)/1000;
+  if(elapsed < 0) return {armed:true, countdown:-elapsed};
+  const v = glp.target/3.6;
+  const sollM = v*elapsed, istM = glp.distM||0;
+  const diffM = istM - sollM;
+  return {armed:false, elapsed, sollM, istM, diffM, diffS: diffM/v, avgKmh: elapsed>5 ? istM/elapsed*3.6 : null};
+}
+
+function Tripmaster({vehicle, isDemo, onClose, onSave}){
+  const vid = vehicle?.id;
+  const loadFactor = () => { try{ const f = parseFloat(localStorage.getItem(TM_FACTOR_KEY(vid))); return f>0.8 && f<1.2 ? f : 1; }catch(e){ return 1; } };
+  const fresh = () => ({total:0, inter:0, interT:Date.now(), rawM:0, dir:1, frozen:false, factor:loadFactor(), glp:null, calib:null, startedAt:new Date().toISOString()});
+  const [tm, setTm] = useState(()=>{
+    try{ const s0 = JSON.parse(localStorage.getItem(TM_KEY(vid))||"null"); if(s0 && Date.now()-new Date(s0.startedAt).getTime() < 48*3600e3) return {...s0, factor:loadFactor()}; }catch(e){}
+    return fresh();
+  });
+  const [gps, setGps] = useState({distanceM:0, speedKmh:0, route:[]});
+  const [now, setNow] = useState(Date.now());
+  const [err, setErr] = useState("");
+  const [panel, setPanel] = useState(null);          // null | "glp" | "calib" | "end"
+  const [glpTarget, setGlpTarget] = useState(()=>tm.glp?.target ? String(tm.glp.target).replace(".",",") : "");
+  const [calibOfficial, setCalibOfficial] = useState("");
+  const [factorInput, setFactorInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const watchRef = useRef(null), wakeRef = useRef(null), gpsRef = useRef(gps);
+  gpsRef.current = gps;
+
+  const update = (fn) => setTm(prev => { const n = fn(prev); try{ localStorage.setItem(TM_KEY(vid), JSON.stringify(n)); }catch(e){} return n; });
+
+  useEffect(()=>{
+    if(!navigator.geolocation){ setErr("Dieses Gerät liefert keinen Standort."); return; }
+    const acquire = async () => { try{ if("wakeLock" in navigator) wakeRef.current = await navigator.wakeLock.request("screen"); }catch(e){} };
+    acquire();
+    const onVis = () => { if(!document.hidden) acquire(); };
+    document.addEventListener("visibilitychange", onVis);
+    watchRef.current = navigator.geolocation.watchPosition((pos)=>{
+      const fix = {lat:pos.coords.latitude, lng:pos.coords.longitude, acc:pos.coords.accuracy||999, speed:pos.coords.speed, t:pos.timestamp||Date.now()};
+      const prev = gpsRef.current;
+      const n = tripStep(prev, fix);
+      gpsRef.current = n; setGps(n);
+      const delta = (n.distanceM||0) - (prev.distanceM||0);
+      if(delta > 0) update(t => tmApply(t, delta, Date.now()));
+    }, (e)=>{ if(e.code===1) setErr("Standortzugriff verweigert — bitte in den Browser-Einstellungen erlauben."); },
+    {enableHighAccuracy:true, maximumAge:0, timeout:20000});
+    const iv = setInterval(()=>setNow(Date.now()), 250);
+    return ()=>{ clearInterval(iv); document.removeEventListener("visibilitychange", onVis);
+      if(watchRef.current!=null) navigator.geolocation.clearWatch(watchRef.current); try{ wakeRef.current?.release(); }catch(e){} };
+  },[]);
+
+  const nudge = (m) => update(t => ({...t, total:Math.max(0,t.total+m), inter:Math.max(0,t.inter+m), ...(t.glp && now>=t.glp.startT ? {glp:{...t.glp, distM:Math.max(0,(t.glp.distM||0)+m)}} : {})}));
+  const resetInter = () => update(t => ({...t, inter:0, interT:Date.now()}));
+  const parseNum = (v) => { const n = parseFloat(String(v||"").replace(/\./g,"").replace(",",".")); return Number.isFinite(n) ? n : null; };
+  const startGlp = (atMinute) => {
+    const target = parseNum(glpTarget);
+    if(!(target >= 5 && target <= 200)){ setErr("Schnitt zwischen 5 und 200 km/h eingeben."); return; }
+    setErr("");
+    let startT = Date.now();
+    if(atMinute){ const d = new Date(); d.setSeconds(0,0); startT = d.getTime()+60000; }
+    update(t => ({...t, glp:{target, startT, distM:0}}));
+    setPanel(null);
+  };
+  const saveFactor = (f) => { try{ localStorage.setItem(TM_FACTOR_KEY(vid), String(f)); }catch(e){} update(t => ({...t, factor:f})); };
+  const finishCalib = () => {
+    const official = parseNum(calibOfficial);
+    const raw = (tm.calib?.rawM||0)/1000;
+    if(!(official > 0.2) || !(raw > 0.2)){ setErr("Eichstrecke zu kurz — mindestens 0,2 km fahren und die Sollstrecke eintragen."); return; }
+    const f = official/raw;
+    if(f < 0.8 || f > 1.2){ setErr(`Faktor ${f.toFixed(4)} unplausibel (mehr als 20 % Abweichung) — bitte erneut messen.`); return; }
+    setErr(""); saveFactor(Math.round(f*10000)/10000); update(t => ({...t, calib:null})); setCalibOfficial(""); setPanel(null);
+  };
+  const end = async (save) => {
+    if(save && onSave && tm.rawM > 50){
+      setBusy(true);
+      const km = Math.round(tm.rawM*(tm.factor||1)/100)/10;
+      const r = await onSave({title:"Rallye (Tripmaster)", startedAt:tm.startedAt, endedAt:new Date().toISOString(), startKm:null, endKm:null,
+        distanceKm:km, movingS:Math.round(gps.movingS||0), avgKmh:null, maxKmh:gps.maxKmh?Math.round(gps.maxKmh*10)/10:null, route:null},
+        {updateOdometer:false, addLogbook:false});
+      setBusy(false);
+      if(r?.error){ setErr(r.error); return; }
+    }
+    try{ localStorage.removeItem(TM_KEY(vid)); }catch(e){}
+    onClose();
+  };
+
+  const g = glpState(tm.glp, now);
+  const clock = new Date(now).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  const interS = (now - (tm.interT||now))/1000;
+  const noFix = !gps.lastFix || now-gps.lastFix > 15000;
+  const pct = ((tm.factor||1)-1)*100;
+  const mono = {fontFamily:"'Inter',sans-serif",fontVariantNumeric:"tabular-nums",fontWeight:800,color:C.white};
+  const card = {background:"#141414",border:`1px solid ${C.border}`,borderRadius:14,padding:"10px 14px"};
+  const btn = (bg, col="#fff") => ({flex:1,minHeight:54,borderRadius:12,border:`1px solid ${C.border}`,background:bg,color:col,fontSize:17,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif"});
+  const label = {fontSize:12,letterSpacing:1.5,color:C.muted,fontWeight:700};
+
+  return (
+    <div style={{position:"fixed",inset:0,background:"#050505",zIndex:900,overflowY:"auto",padding:"calc(10px + env(safe-area-inset-top,0px)) 12px calc(16px + env(safe-area-inset-bottom,0px))"}}>
+      <div style={{maxWidth:900,margin:"0 auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,gap:8}}>
+          <div style={{...mono,fontSize:16}}>🏁 Tripmaster</div>
+          <div style={{...mono,fontSize:26}}>{clock}</div>
+          <button onClick={()=>setPanel("end")} style={{background:"none",border:"none",color:"#888",fontSize:22,cursor:"pointer"}}>✕</button>
+        </div>
+        {(err || noFix) && <div style={{fontSize:13,color:err?C.red:C.amber,marginBottom:8}}>{err || "⚠ Kein GPS-Signal — Zähler steht."}</div>}
+
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))",gap:8}}>
+          <div style={card}>
+            <div style={{display:"flex",justifyContent:"space-between"}}><span style={label}>GESAMT</span>
+              <span style={{fontSize:12,color:tm.frozen?C.amber:tm.dir===-1?C.red:C.muted,fontWeight:800}}>{tm.frozen?"⏸ HALT":tm.dir===-1?"▼ RÜCKWÄRTS":"▲"}</span></div>
+            <div style={{...mono,fontSize:"clamp(44px,13vw,84px)",lineHeight:1.05}}>{fmtTm(tm.total)}<span style={{fontSize:20,color:C.muted}}> km</span></div>
+          </div>
+          <div style={{...card,borderColor:C.gold}}>
+            <div style={{display:"flex",justifyContent:"space-between"}}><span style={{...label,color:C.gold}}>ZWISCHEN</span><span style={{...mono,fontSize:14,color:C.muted}}>{fmtDur(interS)}</span></div>
+            <div style={{...mono,fontSize:"clamp(44px,13vw,84px)",lineHeight:1.05,color:C.gold}}>{fmtTm(tm.inter)}<span style={{fontSize:20,color:C.muted}}> km</span></div>
+          </div>
+        </div>
+
+        <div style={{display:"flex",gap:8,marginTop:8}}>
+          <button style={{...btn(C.gold,"#111"),flex:2,minHeight:64,fontSize:20}} onClick={resetInter}>↺ ZWISCHEN NULL</button>
+          <div style={{...card,flex:1,textAlign:"center",padding:"6px"}}>
+            <div style={{...mono,fontSize:30}}>{Math.round(gps.speedKmh||0)}</div><div style={{fontSize:11,color:C.muted}}>km/h</div>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:6,marginTop:6}}>
+          <button style={btn(tm.dir===-1?C.red:"#1b1b1b")} onClick={()=>update(t=>({...t,dir:t.dir===-1?1:-1}))}>{tm.dir===-1?"▼":"▲"}</button>
+          <button style={btn(tm.frozen?C.amber:"#1b1b1b",tm.frozen?"#111":"#fff")} onClick={()=>update(t=>({...t,frozen:!t.frozen}))}><span style={{fontSize:13}}>HALT</span></button>
+          <button style={btn("#1b1b1b")} onClick={()=>nudge(-100)}>−100</button>
+          <button style={btn("#1b1b1b")} onClick={()=>nudge(-10)}>−10</button>
+          <button style={btn("#1b1b1b")} onClick={()=>nudge(10)}>+10</button>
+          <button style={btn("#1b1b1b")} onClick={()=>nudge(100)}>+100</button>
+        </div>
+
+        {/* GLP / Schnitt */}
+        <div style={{...card,marginTop:8,borderColor:g&&!g.armed?(Math.abs(g.diffS)<=1?C.green:Math.abs(g.diffS)<=5?C.amber:C.red):C.border}}>
+          {!g && <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span style={label}>SCHNITT / GLP</span>
+            <button className="btn ghost" style={{padding:"8px 14px"}} onClick={()=>setPanel("glp")}>Schnitt vorgeben</button>
+          </div>}
+          {g && g.armed && <div style={{textAlign:"center"}}>
+            <div style={label}>GLP · {String(tm.glp.target).replace(".",",")} km/h · START IN</div>
+            <div style={{...mono,fontSize:48}}>{Math.ceil(g.countdown)} s</div>
+            <button className="btn ghost" style={{padding:"6px 12px"}} onClick={()=>update(t=>({...t,glp:null}))}>Abbrechen</button>
+          </div>}
+          {g && !g.armed && <>
+            <div style={{display:"flex",justifyContent:"space-between"}}><span style={label}>GLP · SOLL {String(tm.glp.target).replace(".",",")} km/h</span><span style={{...mono,fontSize:14,color:C.muted}}>{fmtDur(g.elapsed)}</span></div>
+            <div style={{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap"}}>
+              <div style={{...mono,fontSize:"clamp(36px,11vw,64px)",color:Math.abs(g.diffS)<=1?C.green:g.diffS>0?C.amber:C.red}}>
+                {g.diffS>=0?"+":"−"}{Math.abs(g.diffS).toLocaleString("de-DE",{minimumFractionDigits:1,maximumFractionDigits:1})} s
+              </div>
+              <div style={{fontSize:15,color:C.white,fontWeight:700}}>{Math.abs(g.diffS)<=0.5?"im Soll":g.diffS>0?"zu früh — langsamer":"zu spät — schneller"}</div>
+            </div>
+            <div style={{display:"flex",gap:14,fontSize:13,color:C.muted,flexWrap:"wrap"}}>
+              <span>Soll {fmtTm(g.sollM)} km</span><span>Ist {fmtTm(g.istM)} km</span><span>{g.diffM>=0?"+":"−"}{Math.round(Math.abs(g.diffM))} m</span>
+              {g.avgKmh!=null && <span>Ø {g.avgKmh.toLocaleString("de-DE",{maximumFractionDigits:1})} km/h</span>}
+            </div>
+            <div style={{display:"flex",gap:8,marginTop:8}}>
+              <button className="btn ghost" style={{flex:1,padding:"8px"}} onClick={()=>setPanel("glp")}>Neuer Schnitt</button>
+              <button className="btn ghost" style={{flex:1,padding:"8px"}} onClick={()=>update(t=>({...t,glp:null}))}>GLP beenden</button>
+            </div>
+          </>}
+        </div>
+
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:10,fontSize:13,color:C.muted}}>
+          <span>Eichfaktor {(tm.factor||1).toLocaleString("de-DE",{minimumFractionDigits:4})} ({pct>=0?"+":""}{pct.toLocaleString("de-DE",{maximumFractionDigits:2})} %){tm.calib?.active?` · Eichung läuft: ${fmtTm(tm.calib.rawM||0)} km`:""}</span>
+          <button className="btn ghost" style={{padding:"6px 12px"}} onClick={()=>setPanel("calib")}>Eichen</button>
+        </div>
+        <div style={{fontSize:12,color:"#666",marginTop:8,lineHeight:1.5}}>GPS statt Radsensor: ohne Eichung ±1–3 %. Bildschirm bleibt an; App im Vordergrund lassen. Hilfsmittel, kein zugelassenes Messgerät.</div>
+      </div>
+
+      {panel && (
+        <div className="overlay" onClick={e=>{if(e.target===e.currentTarget)setPanel(null);}}>
+          <div className="sheet">
+            {panel==="glp" && (<>
+              <div style={{...mono,fontSize:20,marginBottom:6}}>⏱️ Schnitt / Gleichmäßigkeitsprüfung</div>
+              <div style={{fontSize:13,color:C.muted,marginBottom:12,lineHeight:1.5}}>Vorgegebenen Schnitt eingeben. Die Anzeige zeigt dann laufend, ob ihr vor (+) oder hinter (−) der Sollzeit liegt.</div>
+              <input className="inp" inputMode="decimal" placeholder="z. B. 48,5 km/h" value={glpTarget} onChange={e=>setGlpTarget(e.target.value.replace(/[^0-9,\.]/g,""))} style={{fontSize:22,marginBottom:12}}/>
+              <div style={{display:"flex",gap:8}}>
+                <button className="btn" style={{flex:1}} onClick={()=>startGlp(false)}>Start jetzt</button>
+                <button className="btn ghost" style={{flex:1}} onClick={()=>startGlp(true)}>Start volle Minute</button>
+              </div>
+              {err && <div style={{fontSize:13,color:C.red,marginTop:8}}>{err}</div>}
+            </>)}
+            {panel==="calib" && (<>
+              <div style={{...mono,fontSize:20,marginBottom:6}}>📏 Eichen</div>
+              <div style={{fontSize:13,color:C.muted,marginBottom:12,lineHeight:1.5}}>Eichstrecke aus dem Bordbuch fahren: am Start „Eichung starten“, am Ende die Sollstrecke eintragen. Der Faktor wird für dieses Fahrzeug gespeichert.</div>
+              {!tm.calib?.active
+                ? <button className="btn" style={{width:"100%",marginBottom:12}} onClick={()=>{update(t=>({...t,calib:{active:true,rawM:0}}));setPanel(null);}}>▶ Eichung starten</button>
+                : (<>
+                  <div style={{...mono,fontSize:28,marginBottom:8}}>Gemessen: {fmtTm(tm.calib.rawM||0)} km</div>
+                  <input className="inp" inputMode="decimal" placeholder="Sollstrecke laut Bordbuch, z. B. 5,00" value={calibOfficial} onChange={e=>setCalibOfficial(e.target.value.replace(/[^0-9,\.]/g,""))} style={{fontSize:20,marginBottom:8}}/>
+                  <div style={{display:"flex",gap:8,marginBottom:12}}>
+                    <button className="btn" style={{flex:1}} onClick={finishCalib}>Faktor übernehmen</button>
+                    <button className="btn ghost" style={{flex:1}} onClick={()=>update(t=>({...t,calib:null}))}>Abbrechen</button>
+                  </div>
+                </>)}
+              <div style={{fontSize:13,color:C.muted,marginBottom:6}}>Oder Faktor direkt eingeben (z. B. 1,0125):</div>
+              <div style={{display:"flex",gap:8}}>
+                <input className="inp" inputMode="decimal" placeholder={(tm.factor||1).toLocaleString("de-DE",{minimumFractionDigits:4})} value={factorInput} onChange={e=>setFactorInput(e.target.value.replace(/[^0-9,\.]/g,""))} style={{flex:1}}/>
+                <button className="btn ghost" onClick={()=>{const f=parseFloat(factorInput.replace(",","."));if(f>0.8&&f<1.2){saveFactor(f);setFactorInput("");setErr("");setPanel(null);}else setErr("Faktor zwischen 0,8 und 1,2.");}}>OK</button>
+              </div>
+              <button className="btn ghost" style={{width:"100%",marginTop:8}} onClick={()=>{saveFactor(1);setPanel(null);}}>Auf 1,0000 zurücksetzen</button>
+              {err && <div style={{fontSize:13,color:C.red,marginTop:8}}>{err}</div>}
+            </>)}
+            {panel==="end" && (<>
+              <div style={{...mono,fontSize:20,marginBottom:6}}>Tripmaster beenden?</div>
+              <div style={{fontSize:14,color:C.muted,marginBottom:14}}>Gefahren: {fmtTm(tm.rawM*(tm.factor||1))} km (geeicht). Als Fahrt gespeichert zählt sie zur Kilometergrenze — der Kilometerstand der Akte bleibt unverändert.</div>
+              {tm.rawM > 50 && <button className="btn" disabled={busy} style={{width:"100%",marginBottom:8}} onClick={()=>end(true)}>{busy?"Speichert…":"Als Fahrt speichern & beenden"}</button>}
+              <button className="btn ghost" style={{width:"100%",marginBottom:8}} onClick={()=>end(false)}>Beenden ohne Speichern</button>
+              <button className="btn ghost" style={{width:"100%"}} onClick={()=>setPanel(null)}>Weiter fahren</button>
+              {err && <div style={{fontSize:13,color:C.red,marginTop:8}}>{err}</div>}
+            </>)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TripRecorder({vehicle, usage, isDemo, onClose, onSave}){
   const startKmDefault = kmDigits(vehicle?.kilometerstand);
   const [phase, setPhase] = useState("setup");      // setup | running | review | done
@@ -3160,6 +3401,7 @@ function PCNInner() {
   // Fahrten (GPS-Kilometerzähler): { [vehicleId]: {trips, settings, usage, odometer} }
   const [tripData, setTripData] = useState({});
   const [tripRecorderFor, setTripRecorderFor] = useState(null);   // vehicleId
+  const [tripmasterFor, setTripmasterFor] = useState(null);       // vehicleId (Rallye-Tripmaster)
   const [tripDetail, setTripDetail] = useState(null);             // Fahrt inkl. Route
   const [tripSettingsEdit, setTripSettingsEdit] = useState(null); // {vehicleId, kmLimit, periodStart, periodStartKm}
   const [reminders, setReminders] = useState([]);
@@ -6056,6 +6298,10 @@ Regeln:
       <TripRecorder vehicle={vehicles[tripRecorderFor]} usage={tripData[tripRecorderFor]?.usage||null} isDemo={isDemo}
         onClose={()=>setTripRecorderFor(null)} onSave={(trip,opts)=>saveTrip(tripRecorderFor, trip, opts)}/>
     )}
+    {tripmasterFor && vehicles[tripmasterFor] && (
+      <Tripmaster vehicle={vehicles[tripmasterFor]} isDemo={isDemo}
+        onClose={()=>setTripmasterFor(null)} onSave={(trip,opts)=>saveTrip(tripmasterFor, trip, opts)}/>
+    )}
     {tripDetail && (
       <div className="overlay" onClick={e=>{if(e.target===e.currentTarget)setTripDetail(null);}}>
         <div className="sheet">
@@ -8813,6 +9059,9 @@ Regeln:
                     <div>
                       <button onClick={()=>startTrip(v.id)} style={{width:"100%",margin:"10px 0",padding:"14px",borderRadius:12,border:"none",background:C.green,color:"#04130a",fontSize:18,fontWeight:900,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
                         ▶ GO — Fahrt starten
+                      </button>
+                      <button onClick={()=>{ loadTrips(v.id); setTripmasterFor(v.id); }} style={{width:"100%",margin:"0 0 10px",padding:"11px",borderRadius:12,border:`1px solid ${C.gold}`,background:"transparent",color:C.gold,fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif"}}>
+                        🏁 Tripmaster (Rallye)
                       </button>
                       <div style={{display:"flex",gap:8,marginBottom:10}}>
                         <div style={{flex:1,background:C.black,borderRadius:10,padding:"8px 10px"}}><div style={{fontWeight:800,color:C.white}}>{fmtKmDe(yearKm)} km</div><div style={{fontSize:12,color:C.muted}}>{new Date().getFullYear()} per App</div></div>
