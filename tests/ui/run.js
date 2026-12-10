@@ -110,6 +110,8 @@ async function chatReal(browser, base) {
       else if (b.action === "reactList") res = { reactions: [] };
       else res = { ok: true };
     } else if (fn === "pcn-secure" && b.action === "wantedList") res = { ads: [] };
+    else if (fn === "pcn-secure" && b.action === "membersList") res = { members: [{ id: U, name: "Test Mitglied", isAdmin: false }, { id: O, name: "Olaf Halter", isAdmin: false }], pausedIds: [] };
+    else if (fn === "pcn-secure" && b.action === "profileGet") res = { user: { id: U, email: "test@pcn.de", name: "Test Mitglied", role: "member", member_nr: "PCN-0001", welcome_seen: true } };
     await r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(res) });
   });
   await p.route(/supabase\.co\/realtime/, (r) => r.abort());
@@ -125,7 +127,8 @@ async function chatReal(browser, base) {
   if (await inp.count()) { await inp.fill("Antwort aus dem Test"); await inp.press("Enter"); await p.waitForTimeout(1200); }
   ok(await p.locator("text=Antwort aus dem Test >> visible=true").count() > 0, "Chat: gesendete Nachricht erscheint");
   ok(calls.includes("pcn-data:chatList:st") && calls.includes("pcn-data:chatSend:st"), "Chat: Lesen und Senden über pcn-data mit Sitzung");
-  const direct = rest.filter((x) => /^(GET|POST|PATCH|DELETE) (threads|messages|message_reactions|wanted_ads|logbook|vehicle_documents)$/.test(x));
+  ok(calls.includes("pcn-secure:membersList:st"), "Mitgliedernamen über pcn-secure (ohne E-Mail/Telefon)");
+  const direct = rest.filter((x) => /^(GET|POST|PATCH|DELETE) (threads|messages|message_reactions|wanted_ads|logbook|vehicle_documents|users|vehicle_transfers)$/.test(x));
   ok(direct.length === 0, `Chat: kein direkter Zugriff auf gesperrte Tabellen${direct.length ? " — " + direct.slice(0, 3).join(", ") : ""}`);
   ok(errs.length === 0, `Chat: keine JS-Fehler${errs.length ? " — " + errs.slice(0, 3).join(" | ") : ""}`);
   if (failed) await p.screenshot({ path: path.join(OUT, "chat.png") }).catch(() => {});

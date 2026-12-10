@@ -100,51 +100,29 @@ async function chatEndToEnd() {
       }
     }
   }
-  // Test-Gäste entfernen (Zugangsdaten werden per Fremdschlüssel mitgelöscht)
-  for (const id of ids) await q(`users?id=eq.${id}`, { method: "DELETE" }).catch(() => {});
+  // Test-Gäste löschen sich selbst (Zugangsdaten per Fremdschlüssel mit)
+  for (const x of [a, b, c]) if (x.data?.st) await fn("pcn-secure", { action: "accountDelete", st: x.data.st }).catch(() => {});
 }
 
 
-// Räumt alle Spuren eines Testlaufs weg. Wird auch bei Fehlern aufgerufen —
-// sonst tauchen Testnutzer und -chats in der Admin-Console auf.
-async function cleanupTestUser(uid, vehId) {
-  if (!uid) return;
-  const tid = `ad000000-0000-4000-8000-${String(uid).replace(/-/g, "").slice(-12)}`;
-  const steps = [
-    `vehicle_status?vehicle_id=eq.${vehId}`,
-    `participants?user_id=eq.${uid}`,
-    `messages?thread_id=eq.${tid}`,
-    `threads?id=eq.${tid}`,
-    `vehicles?id=eq.${vehId}`,
-    `users?id=eq.${uid}`,
-  ];
-  for (const path of steps) {
-    await q(path, { method: "DELETE" }).catch(() => {});
-  }
-  // Verifizieren — RLS blockiert lautlos
-  const left = await q(`users?id=eq.${uid}&select=id`);
-  if (left.data && left.data.length) {
-    results.push("⚠ Testnutzer nicht gelöscht — in der Console unter Mitglieder entfernen");
-  }
-}
 
 // Entfernt Testdaten aus früheren, abgebrochenen Läufen
 async function cleanupOldTestData() {
-  const old = await q("users?email=like.healthcheck-*&select=id");
-  if (!old.data || !old.data.length) return;
-  for (const u of old.data) {
-    const veh = await q(`vehicles?user_id=eq.${u.id}&select=id`);
-    for (const v of (veh.data || [])) await cleanupTestUser(u.id, v.id);
-    await cleanupTestUser(u.id, null);
+  // Testkonten löschen sich am Ende jedes Laufs selbst (accountDelete).
+  // Übrig gebliebene Testfahrzeuge (Kennung HC…) hier entfernen.
+  const old = await q("vehicles?id=like.HC*&select=id");
+  for (const v of (old.data || [])) {
+    await q(`vehicle_status?vehicle_id=eq.${v.id}`, { method: "DELETE" }).catch(() => {});
+    await q(`vehicles?id=eq.${v.id}`, { method: "DELETE" }).catch(() => {});
   }
-  if (old.data.length) results.push(`ℹ ${old.data.length} alte Testdaten aufgeräumt`);
+  if (old.data && old.data.length) results.push(`ℹ ${old.data.length} alte Testfahrzeuge aufgeräumt`);
 }
 
 (async () => {
   console.log("Health-Check gestartet\n");
 
   // ── 0. Verbindung überhaupt möglich? ──
-  const ping = await q("users?select=id&limit=1");
+  const ping = await q("events?select=id&limit=1");
   const pingErr = String(ping.error || "");
   if (ping.error) {
     // Proxy/Firewall blockiert (kein DB-Problem)
@@ -170,7 +148,7 @@ async function cleanupOldTestData() {
 
   // ── 1. Lesen: sind alle Tabellen erreichbar? ──
   // Pflicht-Tabellen: ohne die läuft nichts
-  for (const t of ["users", "vehicles", "events", "participants"]) {
+  for (const t of ["vehicles", "events", "participants"]) {
     const r = await q(`${t}?select=id&limit=1`);
     r.error ? bad(`Lesen: ${t}`, r.error) : ok(`Lesen: ${t}`);
   }
@@ -217,7 +195,7 @@ async function cleanupOldTestData() {
 
   // Geschützte Tabellen: dürfen mit dem öffentlichen Schlüssel NICHT lesbar
   // sein (Zugriff nur über die Edge Function pcn-secure).
-  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions"]) {
+  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers"]) {
     const r = await q(`${t}?select=*&limit=1`);
     r.error ? ok(`Gesperrt: ${t}`) : bad(`Gesperrt: ${t}`, "mit dem öffentlichen Schlüssel lesbar");
   }
@@ -227,30 +205,21 @@ async function cleanupOldTestData() {
   const testId = "HC" + Date.now().toString(36).toUpperCase();
   const testMail = `healthcheck-${Date.now()}@qar.invalid`;
 
-  const uIns = await q("users", {
-    method: "POST",
-    headers: { ...H, Prefer: "return=representation" },
-    body: JSON.stringify({
-      name: "Health Check", email: testMail, club_code: "PCN2026",
-      role: "guest", member_nr: "HC-0000", beitrag_bezahlt: false,
-      created_at: new Date().toISOString(),
-    }),
-  });
-
-  let uid = null;
-  if (uIns.error) {
-    bad("Mitglied anlegen (users INSERT)", uIns.error);
-  } else {
-    ok("Mitglied anlegen (users INSERT)");
-    uid = Array.isArray(uIns.data) ? uIns.data[0]?.id : uIns.data?.id;
-  }
+  // Testkonto über die Server-Funktion (users ist für anon gesperrt)
+  const hcKey = Array.from(crypto.getRandomValues(new Uint8Array(32))).map((x) => x.toString(16).padStart(2, "0")).join("");
+  const uIns = await fn("pcn-secure", { action: "guestContact", name: "Health Check", email: testMail, deviceKey: hcKey, contactAccepted: true });
+  const uid = uIns.data?.user?.id || null;
+  const hcSt = uIns.data?.st || null;
+  uid ? ok("Testkonto anlegen (pcn-secure)") : bad("Testkonto anlegen (pcn-secure)", uIns.error);
 
   if (uid) {
-    // Profil ändern
-    const uUpd = await q(`users?id=eq.${uid}`, {
-      method: "PATCH", body: JSON.stringify({ city: "Testort" }),
-    });
-    uUpd.error ? bad("Profil speichern (users UPDATE)", uUpd.error) : ok("Profil speichern (users UPDATE)");
+    // Profil ändern — nur über pcn-secure, nur erlaubte Felder
+    const uUpd = await fn("pcn-secure", { action: "profileUpdate", st: hcSt, patch: { city: "Testort" } });
+    uUpd.data?.user?.city === "Testort" ? ok("Profil speichern (profileUpdate)") : bad("Profil speichern (profileUpdate)", uUpd.error || "nicht übernommen");
+    const uRole = await fn("pcn-secure", { action: "profileUpdate", st: hcSt, patch: { role: "member", is_admin: true } });
+    uRole.status === 400 ? ok("Rolle/Admin-Recht nicht selbst änderbar") : bad("Rolle/Admin-Recht nicht selbst änderbar", uRole.error || "angenommen");
+    const uGet = await fn("pcn-secure", { action: "profileGet", st: hcSt });
+    uGet.data?.user?.role === "guest" && !uGet.data.user.is_admin ? ok("Profil lesen (profileGet)") : bad("Profil lesen (profileGet)", uGet.error || "falsche Daten");
 
     // Fahrzeug anlegen
     const vIns = await q("vehicles", {
@@ -290,7 +259,10 @@ async function cleanupOldTestData() {
     // Chats (threads/messages) laufen nur noch über pcn-data — oben als "Gesperrt" geprüft
 
     // Aufräumen — muss immer laufen, auch wenn oben etwas fehlschlug
-    await cleanupTestUser(uid, testId);
+    await q(`vehicle_status?vehicle_id=eq.${testId}`, { method: "DELETE" }).catch(() => {});
+    await q(`vehicles?id=eq.${testId}`, { method: "DELETE" }).catch(() => {});
+    const del = await fn("pcn-secure", { action: "accountDelete", st: hcSt });
+    del.data?.ok ? ok("Testkonto löschen (accountDelete)") : bad("Testkonto löschen (accountDelete)", del.error);
   }
 
   // ── 2b. Chat Ende-zu-Ende über die Server-Funktionen ──
@@ -338,7 +310,7 @@ async function cleanupOldTestData() {
 
   // ── 4. Datenbestand (nur Zahlen, keine Inhalte) ──
   const counts = {};
-  for (const t of ["users", "vehicles", "events"]) {
+  for (const t of ["vehicles", "events"]) {
     const r = await fetch(`${SB_URL}/rest/v1/${t}?select=id`, {
       headers: { ...H, Prefer: "count=exact", Range: "0-0" },
     });
@@ -347,7 +319,7 @@ async function cleanupOldTestData() {
 
   // ── Ausgabe ──
   console.log(results.join("\n"));
-  console.log(`\nBestand: ${counts.users} Mitglieder · ${counts.vehicles} Fahrzeuge · ${counts.events} Events`);
+  console.log(`\nBestand: ${counts.vehicles} Fahrzeuge · ${counts.events} Events`);
   console.log(`\n${passed} von ${passed + failed} Prüfungen bestanden`);
 
   if (failed) {

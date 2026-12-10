@@ -4,10 +4,12 @@ let idc = 0;
 const uuid = () => "00000000-0000-4000-8000-" + String(++idc).padStart(12, "0");
 class Q {
   t: string; op = "select"; filters: ((r: any) => boolean)[] = []; payload: any = null;
-  ordered: [string, boolean] | null = null; lim = 0; headCount = false; embed = false;
+  ordered: [string, boolean] | null = null; lim = 0; headCount = false; embed = false; cols: string[] | null = null;
   constructor(t: string) { this.t = t; tables[t] ??= []; }
   select(c?: string, o?: any) {
     if (c && c.includes("messages(*)")) this.embed = true;
+    // Spaltenliste wie PostgREST beachten (nur einfache Listen ohne * / Einbettung)
+    if (c && !c.includes("*") && !c.includes("(")) this.cols = c.split(",").map((x) => x.trim());
     if (this.op === "select" && o?.head) this.headCount = true;
     return this;
   }
@@ -43,20 +45,25 @@ class Q {
         for (const row of rows) if (all.some((x) => x.user_id === row.user_id && x.event_type === row.event_type && x.ref_id === row.ref_id))
           return { data: null, error: { message: "duplicate key value violates unique constraint" } };
       }
-      all.push(...rows); return { data: rows, error: null };
+      all.push(...rows);
+      return { data: this.cols ? rows.map((r: any) => Object.fromEntries(this.cols!.filter((k) => k in r).map((k) => [k, r[k]]))) : rows, error: null };
     }
     if (this.op === "upsert") {
       const p = this.payload; const ex = all.find((x) => x.user_id && x.user_id === p.user_id);
       if (ex) Object.assign(ex, p); else all.push({ id: uuid(), ...p });
       return { data: [p], error: null };
     }
-    if (this.op === "update") { m.forEach((r) => Object.assign(r, this.payload)); return { data: m, error: null }; }
+    if (this.op === "update") {
+      m.forEach((r) => Object.assign(r, this.payload));
+      return { data: this.cols ? m.map((r) => Object.fromEntries(this.cols!.filter((k) => k in r).map((k) => [k, r[k]]))) : m, error: null };
+    }
     if (this.op === "delete") { tables[this.t] = all.filter((r) => !m.includes(r)); return { data: m, error: null }; }
     let out = [...m];
     if (this.ordered) { const [c, a] = this.ordered; out.sort((x, y) => (x[c] > y[c] ? 1 : -1) * (a ? 1 : -1)); }
     if (this.lim) out = out.slice(0, this.lim);
     if (this.embed) out = out.map((t) => ({ ...t, messages: (tables.messages || []).filter((x) => x.thread_id === t.id) }));
     if (this.headCount) return { data: null, count: m.length, error: null };
+    if (this.cols) out = out.map((r) => Object.fromEntries(this.cols!.filter((k) => k in r).map((k) => [k, r[k]])));
     return { data: out, error: null };
   }
   maybeSingle() { const r = this.run(); return Promise.resolve({ data: r.data?.[0] || null, error: r.error || null }); }

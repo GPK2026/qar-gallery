@@ -54,6 +54,13 @@
 //   wantedDelete     { st, adId }                              → { ok }
 //   (Gesuche "Ich suche" der Verkaufsbörse — alle angemeldeten Mitglieder lesen,
 //    nur der Ersteller ändert/löscht; Tabelle für anon gesperrt)
+//   profileGet       { st }                                    → { user }
+//   profileUpdate    { st, patch, consent? }                   → { user }
+//   (nur eigene Profilfelder aus einer festen Liste; Rolle, Admin-Recht,
+//    Beitragsstatus, E-Mail usw. sind hier NICHT änderbar)
+//   membersList      { st }                                    → { members, pausedIds }
+//   (Namensliste für die Community — ohne E-Mail, Telefon, Beitragsstatus)
+//   accountDelete    { st }                                    → { ok }  (Gastkonten)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -92,6 +99,7 @@ const LIMITS: Record<string, number> = {
   docList: 240, docUpload: 60, docMarkAnalyzed: 120, docDelete: 60,
   logList: 600, logAdd: 120,
   wantedList: 600, wantedSave: 60, wantedDelete: 60,
+  profileGet: 1200, profileUpdate: 240, membersList: 1200, accountDelete: 20,
 };
 
 function cors(origin: string | null) {
@@ -726,6 +734,70 @@ Deno.serve(async (req: Request) => {
         saved = data;
       }
       return json({ ad: mapAd(saved, await namesFor([userId])) });
+    }
+
+    // ── Profil & Mitgliederliste (users ist für anon gesperrt) ────────────
+    if (action === "profileGet") {
+      const { data, error } = await db.from("users").select(USER_COLS).eq("id", userId).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) return json({ error: SESSION_ERR, code: "session" }, 401);
+      return json({ user: data });
+    }
+
+    if (action === "profileUpdate") {
+      const p = (b.patch && typeof b.patch === "object") ? b.patch : {};
+      const row: Record<string, unknown> = {};
+      const has = (k: string) => Object.prototype.hasOwnProperty.call(p, k);
+      if (has("name")) { const n = str(p.name, 120); if (!n) return json({ error: "Name darf nicht leer sein" }, 400); row.name = n; }
+      for (const [k, max] of [["phone", 50], ["city", 120], ["bio", 2000], ["adac_member_nr", 50], ["avd_member_nr", 50]] as [string, number][]) {
+        if (has(k)) row[k] = str(p[k], max);
+      }
+      if (has("geburtstag")) row.geburtstag = typeof p.geburtstag === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.geburtstag) ? p.geburtstag : null;
+      if (has("avatar")) {
+        const a = p.avatar;
+        row.avatar = typeof a === "string" && a.length < 1_500_000 && (/^data:image\/(jpeg|png|webp);base64,/.test(a) || /^https:\/\//.test(a)) ? a : null;
+      }
+      if (has("bg_theme")) { if (!["none", "klassiker", "strecke"].includes(p.bg_theme)) return json({ error: "Ungültiges Theme" }, 400); row.bg_theme = p.bg_theme; }
+      if (p.welcome_seen === true) row.welcome_seen = true;
+      if (has("total_points")) {
+        const t = Number(p.total_points);
+        if (Number.isFinite(t) && t >= 0 && t <= 10_000_000) { row.total_points = Math.round(t); row.total_points_updated_at = new Date().toISOString(); }
+      }
+      if (b.consent === true) {
+        const { data: cur } = await db.from("users").select("consent_at").eq("id", userId).maybeSingle();
+        if (!cur?.consent_at) { row.consent_at = new Date().toISOString(); row.consent_version = "pilot-2026-07"; }
+      }
+      if (!Object.keys(row).length) return json({ error: "Keine änderbaren Felder" }, 400);
+      const { data, error } = await db.from("users").update(row).eq("id", userId).select(USER_COLS).single();
+      if (error) throw new Error(error.message);
+      return json({ user: data });
+    }
+
+    if (action === "membersList") {
+      const { data, error } = await db.from("users").select("id,name,is_admin,role,paused").in("role", ["member"]);
+      if (error) throw new Error(error.message);
+      const rows = data || [];
+      return json({
+        members: rows.map((u: any) => ({ id: u.id, name: u.name, isAdmin: !!u.is_admin })),
+        pausedIds: rows.filter((u: any) => u.paused).map((u: any) => u.id),
+      });
+    }
+
+    if (action === "accountDelete") {
+      const { data: u } = await db.from("users").select("id,role").eq("id", userId).maybeSingle();
+      if (!u) return json({ ok: true });
+      if (u.role !== "guest") return json({ error: "Mitgliedskonten löscht bitte der Vorstand (Datenschutz-Anfrage)" }, 403);
+      const { data: ths } = await db.from("threads").select("id,participants").contains("participants", [userId]);
+      for (const t of ths || []) {
+        const { data: mids } = await db.from("messages").select("id").eq("thread_id", t.id);
+        const ids = (mids || []).map((m: any) => m.id);
+        if (ids.length) await db.from("message_reactions").delete().in("message_id", ids);
+        await db.from("messages").delete().eq("thread_id", t.id);
+        await db.from("threads").delete().eq("id", t.id);
+      }
+      const { error } = await db.from("users").delete().eq("id", userId);
+      if (error) throw new Error(error.message);
+      return json({ ok: true });
     }
 
     if (action === "briefingRevoke") {

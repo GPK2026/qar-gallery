@@ -4173,7 +4173,14 @@ function PCNInner() {
     if(!tryRealtime()) startPolling();
     // Chats laufen über die Server-Funktion (gesperrte Tabellen) — Realtime
     // meldet neue Nachrichten nicht mehr, daher Chat-Liste regelmäßig nachladen.
-    const ivChats = setInterval(()=>{ if(!document.hidden) refreshThreads(); }, 20000);
+    // Gleiches gilt fürs eigene Profil (users gesperrt): z. B. Beitragsstatus
+    // vom Vorstand kommt über das Nachladen an (jede dritte Runde ≈ 1 Minute).
+    let ivTick = 0;
+    const ivChats = setInterval(()=>{
+      if(document.hidden) return;
+      refreshThreads();
+      if(++ivTick % 3 === 0) refreshProfile();
+    }, 20000);
 
     // Fast polling when user is actively in chat screen (3s)
     let fastPoll = null;
@@ -6034,6 +6041,12 @@ Regeln:
     setShowSellerConfirm(null);
     setPendingTransfer(null);
     if(vehicleId) setPendingTransferVehicleIds(prev=>{const next=new Set(prev); next.delete(vehicleId); return next;});
+    if(data?.completed){
+      // Käufer hatte schon zugestimmt — der Server hat die Übertragung vollzogen
+      toast_("Übertragung abgeschlossen — das Fahrzeug gehört jetzt dem Käufer");
+      if(typeof refreshAll==="function") refreshAll(me);
+      return;
+    }
     if(data?.requestedByUserId){
       const fv = vehicles[data.vehicleId] || Object.values(DEMO_VEHICLES).find(x=>x.id===data.vehicleId);
       await notifyBuyerOfSellerConfirmation(data.requestedByUserId, data.vehicleId, fv);
@@ -6153,46 +6166,14 @@ Regeln:
     store.setItem("pcn_session", JSON.stringify(updated));
     // Patch in Supabase if active
     const DB = window.PCN_DB;
-    if(DB && me?.id){
-      try {
-        const cfg = (window.PCN_CONFIG||{});
-        // Nur Felder senden die es in der DB gibt — Fehler bei fehlenden Spalten abfangen
-        const payload = {
-          name: updated.name,
-          phone: updated.phone||null,
-          city: updated.city||null,
-          bio: updated.bio||null,
-          geburtstag: updated.geburtstag||null,
-          avatar: updated.avatar||null,
-        };
-        const res = await fetch(
-          `${cfg.supabaseUrl}/rest/v1/users?id=eq.${me.id}`,
-          { method:"PATCH",
-            headers:{
-              "apikey": cfg.supabaseKey,
-              "Authorization": "Bearer " + cfg.supabaseKey,
-              "Content-Type":"application/json",
-              "Prefer":"return=minimal",
-            },
-            body: JSON.stringify(payload),
-          }
-        );
-        // Falls eine Spalte fehlt (PGRST204): nur den Namen speichern als Fallback
-        if(!res.ok){
-          await fetch(
-            `${cfg.supabaseUrl}/rest/v1/users?id=eq.${me.id}`,
-            { method:"PATCH",
-              headers:{
-                "apikey": cfg.supabaseKey,
-                "Authorization": "Bearer " + cfg.supabaseKey,
-                "Content-Type":"application/json",
-                "Prefer":"return=minimal",
-              },
-              body: JSON.stringify({ name: updated.name }),
-            }
-          );
-        }
-      } catch(e){ console.warn("Supabase patch skipped:", e); }
+    if(DB?.members?.updateProfile && me?.id && !isDemo){
+      // Über die Server-Funktion (users ist für anon gesperrt); der Server
+      // nimmt nur Felder aus einer festen Liste an.
+      const {error} = await DB.members.updateProfile(me.id, {
+        name: updated.name, phone: updated.phone||null, city: updated.city||null,
+        bio: updated.bio||null, geburtstag: updated.geburtstag||null, avatar: updated.avatar||null,
+      }).catch(e=>({error:e?.message}));
+      if(error){ toast_("Profil nicht gespeichert: "+error,"err"); return; }
     }
     setShowEditProfile(false);
     toast_("Profil gespeichert ✓");
@@ -6952,16 +6933,9 @@ Regeln:
                   if(error){toast_(error,"err");return;}
                   // Einwilligung dokumentieren — ohne Nachweis ist sie rechtlich wertlos
                   if(u?.id){
-                    const cfg=(window.PCN_CONFIG||{});
-                    fetch(`${cfg.supabaseUrl}/rest/v1/users?id=eq.${u.id}`,{
-                      method:"PATCH",
-                      headers:{apikey:cfg.supabaseKey,Authorization:"Bearer "+cfg.supabaseKey,
-                        "Content-Type":"application/json","Prefer":"return=minimal"},
-                      body:JSON.stringify({
-                        consent_at:new Date().toISOString(),
-                        consent_version:"pilot-2026-07",
-                      }),
-                    }).catch(e=>console.warn("Einwilligung nicht protokolliert:",e));
+                    DB.members.updateProfile(u.id, {}, {consent:true})
+                      .then(r=>{ if(r?.error) console.warn("Einwilligung nicht protokolliert:",r.error); })
+                      .catch(e=>console.warn("Einwilligung nicht protokolliert:",e));
                   }
                   const stored=JSON.parse(store.getItem("pcn_v1")||"{}");
                   if(!stored.events||Object.keys(stored.events).length===0){

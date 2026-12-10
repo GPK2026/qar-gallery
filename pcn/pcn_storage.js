@@ -701,9 +701,11 @@ const PCN_STORAGE = (() => {
       let sess = null;
       try { sess = JSON.parse(safeStore.getItem("pcn_session")); } catch { return { data: null }; }
       if(!sess || !sess.email) return { data: sess };
-      const {data:users,error} = await supabase._q("users","?email=eq."+encodeURIComponent(sess.email));
-      if(error || !users || !users.length) return { data: sess };
-      const u = users[0];
+      if(!sess.st) return { data: sess };
+      // Eigenes Profil über die Server-Funktion (users ist für anon gesperrt)
+      const res = await secureApi("profileGet", { st: sess.st });
+      if(res.error || !res.data?.user) return { data: sess };
+      const u = res.data.user;
       const updated = {
         ...sess,
         name: u.name||sess.name, role: u.role||sess.role,
@@ -760,12 +762,12 @@ const PCN_STORAGE = (() => {
       const list = (res.data||[]).map(supabase._mapVehicle);
       // Fahrzeuge pausierter Mitglieder ausblenden
       try {
-        const u = await supabase._q("users","?select=id,paused&paused=eq.true");
-        if(u.data && u.data.length){
-          const off = new Set(u.data.map(x=>x.id));
-          return { data: list.filter(v => !off.has(v.userId)) };
+        if(sessionToken()){
+          const u = await secureApi("membersList", { st: sessionToken() });
+          const off = new Set(u.data?.pausedIds||[]);
+          if(off.size) return { data: list.filter(v => !off.has(v.userId)) };
         }
-      } catch(e){ /* Spalte fehlt noch — dann eben alle zeigen */ }
+      } catch(e){ /* dann eben alle zeigen */ }
       return { data: list };
     },
 
@@ -774,9 +776,21 @@ const PCN_STORAGE = (() => {
     // Beitragsstatus, keine Kontaktdaten. Wird gebraucht, um fremde
     // Fahrzeug-Besitzernamen und das Vorstands-Abzeichen anzuzeigen.
     async getClubMembers() {
-      const res = await supabase._q("users","?select=id,name,is_admin&role=eq.member");
-      if(res.error) return res;
-      return { data: (res.data||[]).map(u => ({ id:u.id, name:u.name, isAdmin: !!u.is_admin })) };
+      if(!sessionToken()) return { data: [] };
+      const res = await secureApi("membersList", { st: sessionToken() });
+      if(res.error) return { error: res.error };
+      return { data: res.data.members||[] };
+    },
+    // Eigenes Profil ändern — nur Felder aus der festen Liste am Server
+    async updateProfile(userId, patch, opts={}) {
+      const res = await secureApi("profileUpdate", { st: sessionToken(), patch: patch||{}, consent: !!opts.consent });
+      if(res.error) return { error: res.error };
+      return { data: res.data.user };
+    },
+    async deleteOwnGuestAccount() {
+      const res = await secureApi("accountDelete", { st: sessionToken() });
+      if(res.error) return { error: res.error };
+      return { data: true };
     },
     async findVehicleByQarId(qarId) {
       // Für Weg B (Übernahme-Antrag ohne QR-Scan): löst eine eingegebene
@@ -911,12 +925,10 @@ const PCN_STORAGE = (() => {
     async setBgTheme(userId, theme) {
       const allowed = ["none","klassiker","strecke"];
       if(!allowed.includes(theme)) return { error: "Ungültiges Theme" };
-      return await supabase._patch("users","id=eq."+userId,{bg_theme:theme});
+      return await db.updateProfile(userId, { bg_theme: theme });
     },
     async setBreakdownMembership(userId, adacNr, avdNr) {
-      return await supabase._patch("users","id=eq."+userId,{
-        adac_member_nr: adacNr||null, avd_member_nr: avdNr||null,
-      });
+      return await db.updateProfile(userId, { adac_member_nr: adacNr||null, avd_member_nr: avdNr||null });
     },
 
     // ── Punkte-Ereignisse (ersetzt localStorage-basierte Kategorien) ──
@@ -943,14 +955,12 @@ const PCN_STORAGE = (() => {
       // Schreibt den von der App berechneten Gesamt-Punktestand in die
       // Datenbank — die Admin-Console liest NUR diesen Wert, rechnet nicht
       // mehr selbst nach. Eine einzige Quelle der Wahrheit.
-      return await supabase._patch("users","id=eq."+userId,{
-        total_points: totalPoints, total_points_updated_at: now(),
-      });
+      return await db.updateProfile(userId, { total_points: totalPoints });
     },
     async markWelcomeSeen(userId) {
       // Merkt sich dauerhaft, dass das Willkommens-Popup gesehen wurde —
       // vorher nur pro Sitzung (useState), erschien bei jedem Neustart.
-      return await supabase._patch("users","id=eq."+userId,{ welcome_seen: true });
+      return await db.updateProfile(userId, { welcome_seen: true });
     },
 
     // ── Fahrzeug-Dokumentenablage — unabhaengig vom KI-Scan-Weg. Dokumente
@@ -1158,134 +1168,52 @@ const PCN_STORAGE = (() => {
     // Beide Wege: keine Bearbeitung innerhalb von 30 Tagen -> der physische
     // QR-Code wird inaktiv (nicht die Akte selbst), jederzeit reaktivierbar.
 
+    // Übertragung läuft komplett über die Server-Funktion pcn-data (Tabelle
+    // vehicle_transfers gesperrt). Der Server prüft Eigentümer, beantragenden
+    // Käufer, Ablauf und vollzieht den Eigentümerwechsel erst, wenn BEIDE
+    // Seiten zugestimmt haben.
     async startTransferViaScan(vehicleId, scannerUserId) {
-      // Weg A, Schritt 1: jemand scannt den bestehenden QR-Code eines
-      // Fahrzeugs, das ihm nicht gehört, und will es übernehmen.
-      const vRes = await supabase._q("vehicles","?id=eq."+vehicleId+"&select=user_id,qr_locked");
-      if(vRes.error || !vRes.data?.length) return { error: "Fahrzeug nicht gefunden" };
-      const vehicle = vRes.data[0];
-      if(vehicle.qr_locked) return { error: "Dieser QR-Code ist derzeit inaktiv. Der Eigentümer kann ihn in der App reaktivieren." };
-      if(vehicle.user_id===scannerUserId) return { error: "Dies ist bereits dein eigenes Fahrzeug" };
-
-      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      let code = "TRF-";
-      for(let i=0;i<10;i++) code += chars[Math.floor(Math.random()*chars.length)];
-      const row = {
-        vehicle_id: vehicleId, from_user_id: vehicle.user_id, transfer_code: code,
-        status: "pending", mode: "seller_initiated", requested_by_user_id: scannerUserId,
-        expires_at: new Date(Date.now()+30*24*3600*1000).toISOString(),
-      };
-      const res = await supabase._post("vehicle_transfers", row);
-      if(res.error) return res;
-      return { data: { id: res.data?.id, code, expiresAt: row.expires_at } };
+      const res = await secureApi("transferStart", { st: sessionToken(), vehicleId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data };
     },
-
     async requestTransfer(vehicleId, buyerUserId) {
-      // Weg B, Schritt 1: Käufer beantragt Übernahme ohne gemeinsame
-      // Anwesenheit — braucht ein eigenes, registriertes Konto.
-      const vRes = await supabase._q("vehicles","?id=eq."+vehicleId+"&select=user_id,qr_locked");
-      if(vRes.error || !vRes.data?.length) return { error: "Fahrzeug nicht gefunden" };
-      const vehicle = vRes.data[0];
-      if(vehicle.qr_locked) return { error: "Dieser QR-Code ist derzeit inaktiv. Der Eigentümer kann ihn in der App reaktivieren." };
-      if(vehicle.user_id===buyerUserId) return { error: "Dies ist bereits dein eigenes Fahrzeug" };
-
-      const row = {
-        vehicle_id: vehicleId, from_user_id: vehicle.user_id, transfer_code: "REQ-"+uid(),
-        status: "awaiting_seller", mode: "buyer_requested", requested_by_user_id: buyerUserId,
-        expires_at: new Date(Date.now()+30*24*3600*1000).toISOString(),
-      };
-      const res = await supabase._post("vehicle_transfers", row);
-      if(res.error) return res;
-      return { data: { id: res.data?.id } };
+      const res = await secureApi("transferRequest", { st: sessionToken(), vehicleId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data };
     },
-
     async getPendingTransfer(vehicleId) {
-      // Prüft ob bereits ein offener, nicht abgelaufener Vorgang existiert —
-      // verhindert, dass mehrere gleichzeitige Vorgänge für dasselbe
-      // Fahrzeug kursieren, was Verwirrung stiften würde.
-      const res = await supabase._q("vehicle_transfers",
-        "?vehicle_id=eq."+vehicleId+"&status=in.(pending,awaiting_seller)&order=created_at.desc&limit=1");
-      if(res.error || !res.data?.length) return { data: null };
-      const t = res.data[0];
-      if(new Date(t.expires_at).getTime() < Date.now()) return { data: null };
-      return { data: {
-        id:t.id, code:t.transfer_code, expiresAt:t.expires_at, mode:t.mode,
-        status:t.status, requestedByUserId:t.requested_by_user_id,
-      } };
+      if(!sessionToken()) return { data: null };
+      const res = await secureApi("transferPending", { st: sessionToken(), vehicleId }, "pcn-data");
+      if(res.error) return { data: null };
+      return { data: res.data.transfer };
     },
-
     async getPendingTransfersForOwner(ownerUserId) {
-      // Laedt ALLE offenen Uebertragungsantraege fuer die Fahrzeuge eines
-      // Eigentuemers in einem Rutsch (from_user_id = aktueller Eigentuemer)
-      // - effizienter als eine Einzelabfrage pro Fahrzeug, wird fuer den
-      // roten Punkt in "Meine Fahrzeuge" gebraucht.
-      const res = await supabase._q("vehicle_transfers",
-        "?from_user_id=eq."+ownerUserId+"&status=in.(pending,awaiting_seller)");
+      if(!sessionToken()) return { data: [] };
+      const res = await secureApi("transferPendingForOwner", { st: sessionToken() }, "pcn-data");
       if(res.error) return { data: [] };
-      const now = Date.now();
-      return { data: (res.data||[])
-        .filter(t => new Date(t.expires_at).getTime() >= now)
-        .map(t => ({ id:t.id, vehicleId:t.vehicle_id, mode:t.mode, requestedByUserId:t.requested_by_user_id })) };
+      return { data: res.data.transfers||[] };
     },
-
     async getPendingBuyerConfirmations(buyerUserId) {
-      // Findet Antraege, bei denen dieser Nutzer der Kaeufer ist UND der
-      // Verkaeufer bereits bestaetigt hat - genau der Moment, in dem der
-      // Kaeufer aktiv zur finalen Bestaetigung aufgefordert werden muss,
-      // statt zufaellig selbst danach suchen zu muessen.
-      const res = await supabase._q("vehicle_transfers",
-        "?requested_by_user_id=eq."+buyerUserId+"&status=in.(pending,awaiting_seller)&seller_confirmed_at=not.is.null");
+      if(!sessionToken()) return { data: [] };
+      const res = await secureApi("transferPendingBuyer", { st: sessionToken() }, "pcn-data");
       if(res.error) return { data: [] };
-      const now = Date.now();
-      return { data: (res.data||[])
-        .filter(t => new Date(t.expires_at).getTime() >= now)
-        .map(t => ({
-          id:t.id, vehicleId:t.vehicle_id, mode:t.mode, code:t.transfer_code,
-          expiresAt:t.expires_at, status:t.status, requestedByUserId:t.requested_by_user_id,
-        })) };
+      return { data: res.data.transfers||[] };
     },
-
     async cancelTransfer(transferId) {
-      return await supabase._patch("vehicle_transfers","id=eq."+transferId,{status:"cancelled"});
+      const res = await secureApi("transferCancel", { st: sessionToken(), transferId }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: true };
     },
-
     async confirmSellerSide(transferId, sellerUserId, agreedTerms) {
-      // Verkäufer bestätigt (bei beiden Wegen) — setzt seinen Teil des
-      // Opt-ins. Erst wenn BEIDE Seiten bestätigt haben, wird tatsächlich
-      // übertragen (siehe finalizeTransfer).
-      const res = await supabase._q("vehicle_transfers","?id=eq."+transferId);
-      if(res.error || !res.data?.length) return { error: "Vorgang nicht gefunden" };
-      const t = res.data[0];
-      if(t.from_user_id!==sellerUserId) return { error: "Nur der aktuelle Eigentümer kann bestätigen" };
-      if(!["pending","awaiting_seller"].includes(t.status)) return { error: "Dieser Vorgang ist nicht mehr aktiv" };
-      if(!agreedTerms) return { error: "Zustimmung zur Übertragung erforderlich" };
-
-      await supabase._patch("vehicle_transfers","id=eq."+transferId,
-        {seller_confirmed_at:now(), seller_agreed_terms:true});
-      return { data: { vehicleId: t.vehicle_id, requestedByUserId: t.requested_by_user_id } };
+      const res = await secureApi("transferConfirmSeller", { st: sessionToken(), transferId, agreed: !!agreedTerms }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data };
     },
-
     async confirmBuyerSide(transferId, buyerUserId, agreedTerms, visibilityChoice) {
-      // Käufer bestätigt beide Opt-ins auf einmal: Nutzungsbedingungen UND
-      // die Entscheidung, was von der geerbten Historie sichtbar bleibt.
-      const res = await supabase._q("vehicle_transfers","?id=eq."+transferId);
-      if(res.error || !res.data?.length) return { error: "Vorgang nicht gefunden" };
-      const t = res.data[0];
-      if(!["pending","awaiting_seller"].includes(t.status)) return { error: "Dieser Vorgang ist nicht mehr aktiv" };
-      if(!agreedTerms) return { error: "Zustimmung zu den Nutzungsbedingungen erforderlich" };
-
-      await supabase._patch("vehicle_transfers","id=eq."+transferId,{
-        buyer_confirmed_at:now(), buyer_agreed_terms:true,
-        buyer_visibility_choice: visibilityChoice||{}, to_user_id: buyerUserId,
-      });
-
-      // Prüfen ob jetzt beide Seiten bestätigt haben — wenn ja, abschließen.
-      const check = await supabase._q("vehicle_transfers","?id=eq."+transferId);
-      const updated = check.data?.[0];
-      if(updated?.seller_confirmed_at && updated?.buyer_confirmed_at){
-        return await db.finalizeTransfer(transferId);
-      }
-      return { data: { pending: true } };
+      const res = await secureApi("transferConfirmBuyer", { st: sessionToken(), transferId, agreed: !!agreedTerms, visibility: visibilityChoice||{} }, "pcn-data");
+      if(res.error) return { error: res.error };
+      return { data: res.data };
     },
 
     async anonymizeVehicleMessages(vehicleId, sellerUserId) {
@@ -1294,35 +1222,6 @@ const PCN_STORAGE = (() => {
       const res = await secureApi("chatAnonymizeForTransfer", { st: sessionToken(), vehicleId, sellerUserId }, "pcn-data");
       if(res.error) return { error: res.error };
       return { data: { cleaned: res.data.cleaned } };
-    },
-
-    async finalizeTransfer(transferId) {
-      // Wird erst aufgerufen, wenn BEIDE Seiten (Verkäufer + Käufer)
-      // zugestimmt haben. QAR-ID, Fotos, Logbuch bleiben unverändert —
-      // nur user_id wechselt, und die Sichtbarkeits-Wahl des Käufers wird
-      // auf die Privatsphäre-Einstellungen angewendet.
-      const res = await supabase._q("vehicle_transfers","?id=eq."+transferId);
-      if(res.error || !res.data?.length) return { error: "Vorgang nicht gefunden" };
-      const t = res.data[0];
-      if(t.status==="completed") return { data: { vehicleId: t.vehicle_id, alreadyDone:true } };
-
-      const vUpdate = await supabase._patch("vehicles","id=eq."+t.vehicle_id,{
-        user_id: t.to_user_id, qr_locked:false, qr_locked_at:null,
-        transfer_trial_started_at: now(),
-      });
-      if(vUpdate.error) return { error: "Übertragung fehlgeschlagen: "+vUpdate.error };
-
-      // Nachrichten zu diesem Fahrzeug bereinigen — eigener Fehlerfall wird
-      // bewusst NICHT die gesamte Übertragung blockieren, da das Fahrzeug
-      // bereits übertragen wurde; stattdessen wird der Fehler geloggt.
-      await db.anonymizeVehicleMessages(t.vehicle_id, t.from_user_id).catch(e=>{
-        console.error("[Übertragung] Nachrichten-Bereinigung fehlgeschlagen:", e);
-      });
-
-      await supabase._patch("vehicle_transfers","id=eq."+transferId,
-        {status:"completed", completed_at:now()});
-
-      return { data: { vehicleId: t.vehicle_id } };
     },
 
     async saveVehicle(vehicle) {
@@ -1763,6 +1662,8 @@ function guard(label, fn){
       setBgTheme: guard("members.setBgTheme", (uid, theme) => db.setBgTheme(uid, theme)),
       setBreakdownMembership: guard("members.setBreakdownMembership", (uid,adacNr,avdNr) => db.setBreakdownMembership(uid,adacNr,avdNr)),
       markWelcomeSeen: guard("members.markWelcomeSeen", (uid) => db.markWelcomeSeen(uid)),
+      updateProfile: guard("members.updateProfile", (uid, patch, opts) => db.updateProfile ? db.updateProfile(uid, patch, opts) : Promise.resolve({error:"not supported"})),
+      deleteOwnGuestAccount: guard("members.deleteOwnGuestAccount", () => db.deleteOwnGuestAccount ? db.deleteOwnGuestAccount() : Promise.resolve({error:"not supported"})),
     },
     vehicleDocuments: {
       upload: guard("vehicleDocuments.upload", (vid,ownerUid,category,image,label) => db.uploadVehicleDocument(vid,ownerUid,category,image,label)),

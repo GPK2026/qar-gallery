@@ -32,6 +32,15 @@
 //           transfer_seller_confirmed | workshop_access_requested |
 //           workshop_access_decided
 //   adminRest       { path, method, body?, prefer? }          → { status, data }
+//   transferStart   { vehicleId }   Weg A: Käufer scannt den QR-Code   → { id, code, expiresAt }
+//   transferRequest { vehicleId }   Weg B: Antrag aus der Ferne         → { id }
+//   transferPending { vehicleId }   offener Vorgang (nur Beteiligte)    → { transfer }
+//   transferPendingForOwner {}  /  transferPendingBuyer {}              → { transfers }
+//   transferCancel  { transferId }                                      → { ok }
+//   transferConfirmSeller { transferId, agreed }                        → { vehicleId, requestedByUserId }
+//   transferConfirmBuyer  { transferId, agreed, visibility }            → { pending } | { vehicleId }
+//   (Fahrzeug-Übertragung: vehicle_transfers für anon gesperrt; der Eigentümer-
+//    wechsel passiert nur hier, nachdem Verkäufer UND beantragender Käufer zugestimmt haben)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -57,6 +66,8 @@ const LIMITS: Record<string, number> = {
   chatList: 2400, chatGet: 2400, chatCreate: 120, chatSend: 600, chatMarkRead: 2400,
   chatDelete: 120, chatDeleteMessage: 300, reactSet: 600, reactRemove: 600, reactList: 2400,
   chatAnonymizeForTransfer: 30, notify: 120, adminRest: 6000,
+  transferStart: 30, transferRequest: 30, transferPending: 1200, transferPendingForOwner: 1200,
+  transferPendingBuyer: 1200, transferCancel: 60, transferConfirmSeller: 60, transferConfirmBuyer: 60,
 };
 const WINDOW_MS = 60 * 60 * 1000;
 const hits = new Map<string, number[]>();
@@ -171,6 +182,21 @@ Deno.serve(async (req: Request) => {
         thread_id: threadId, from_id: ADMIN_UUID, text, is_system: true, payload, created_at: new Date().toISOString(),
       });
       if (error) throw new Error(error.message);
+    };
+
+    // Eigentümerwechsel — nur aufgerufen, wenn beide Seiten zugestimmt haben.
+    const finalizeTransfer = async (t: any) => {
+      const { error } = await db.from("vehicles").update({
+        user_id: t.to_user_id, qr_locked: false, qr_locked_at: null, transfer_trial_started_at: new Date().toISOString(),
+      }).eq("id", t.vehicle_id).eq("user_id", t.from_user_id);
+      if (error) throw new Error(error.message);
+      const { data: ths } = await db.from("threads").select("id").eq("vehicle_id", t.vehicle_id);
+      for (const th of ths || []) {
+        await db.from("messages").update({ text: "Nachricht wurde bei Fahrzeugübertragung entfernt", is_system: false })
+          .eq("thread_id", th.id).eq("from_id", t.from_user_id);
+      }
+      await db.from("vehicle_transfers").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", t.id);
+      return { vehicleId: t.vehicle_id, requestedByUserId: t.requested_by_user_id, completed: true };
     };
 
     // ── Admin-Datenzugang (Konsole) ─────────────────────────────────────
@@ -303,6 +329,102 @@ Deno.serve(async (req: Request) => {
       if (!msgIds.length) return json({ reactions: [] });
       const { data } = await db.from("message_reactions").select("*").in("message_id", msgIds);
       return json({ reactions: data || [] });
+    }
+
+    // ── Fahrzeug-Übertragung ────────────────────────────────────────────
+    if (action.startsWith("transfer")) {
+      const ACTIVE = ["pending", "awaiting_seller"];
+      const nowIso = () => new Date().toISOString();
+      const notExpired = (t: any) => !t.expires_at || new Date(t.expires_at).getTime() >= Date.now();
+      const mapT = (t: any) => ({
+        id: t.id, vehicleId: t.vehicle_id, code: t.transfer_code, expiresAt: t.expires_at, mode: t.mode,
+        status: t.status, requestedByUserId: t.requested_by_user_id,
+      });
+      const loadT = async (id: unknown) => {
+        if (!isUuid(id)) return null;
+        const { data } = await db.from("vehicle_transfers").select("*").eq("id", id as string).maybeSingle();
+        return data;
+      };
+      const openFor = async (vehicleId: string) => {
+        const { data } = await db.from("vehicle_transfers").select("*").eq("vehicle_id", vehicleId)
+          .in("status", ACTIVE).order("created_at", { ascending: false }).limit(5);
+        return (data || []).filter(notExpired);
+      };
+
+      if (action === "transferStart" || action === "transferRequest") {
+        const vehicleId = str(b.vehicleId, 100);
+        if (!vehicleId) return json({ error: "Fahrzeug fehlt" }, 400);
+        const { data: v } = await db.from("vehicles").select("user_id,qr_locked").eq("id", vehicleId).maybeSingle();
+        if (!v) return json({ error: "Fahrzeug nicht gefunden" }, 404);
+        if (v.qr_locked) return json({ error: "Dieser QR-Code ist derzeit inaktiv. Der Eigentümer kann ihn in der App reaktivieren." }, 409);
+        if (v.user_id === uid) return json({ error: "Dies ist bereits dein eigenes Fahrzeug" }, 400);
+        const open = await openFor(vehicleId);
+        const mine = open.find((t: any) => t.requested_by_user_id === uid);
+        if (mine) return json(action === "transferStart" ? { id: mine.id, code: mine.transfer_code, expiresAt: mine.expires_at } : { id: mine.id });
+        if (open.length) return json({ error: "Für dieses Fahrzeug läuft bereits eine Übertragung" }, 409);
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const rnd = crypto.getRandomValues(new Uint8Array(10));
+        const code = (action === "transferStart" ? "TRF-" : "REQ-") + Array.from(rnd).map((x) => chars[x % chars.length]).join("");
+        const row = {
+          vehicle_id: vehicleId, from_user_id: v.user_id, transfer_code: code,
+          status: action === "transferStart" ? "pending" : "awaiting_seller",
+          mode: action === "transferStart" ? "seller_initiated" : "buyer_requested",
+          requested_by_user_id: uid, expires_at: new Date(Date.now() + 30 * 864e5).toISOString(),
+        };
+        const { data, error } = await db.from("vehicle_transfers").insert(row).select("id").single();
+        if (error) throw new Error(error.message);
+        return json(action === "transferStart" ? { id: data.id, code, expiresAt: row.expires_at } : { id: data.id });
+      }
+
+      if (action === "transferPending") {
+        const vehicleId = str(b.vehicleId, 100);
+        if (!vehicleId) return json({ error: "Fahrzeug fehlt" }, 400);
+        const t = (await openFor(vehicleId)).find((x: any) => x.from_user_id === uid || x.requested_by_user_id === uid);
+        return json({ transfer: t ? mapT(t) : null });
+      }
+
+      if (action === "transferPendingForOwner" || action === "transferPendingBuyer") {
+        let q = db.from("vehicle_transfers").select("*").in("status", ACTIVE);
+        q = action === "transferPendingForOwner" ? q.eq("from_user_id", uid) : q.eq("requested_by_user_id", uid);
+        const { data } = await q;
+        let list = (data || []).filter(notExpired);
+        if (action === "transferPendingBuyer") list = list.filter((t: any) => !!t.seller_confirmed_at);
+        return json({ transfers: list.map(mapT) });
+      }
+
+      const t = await loadT(b.transferId);
+      if (!t) return json({ error: "Vorgang nicht gefunden" }, 404);
+
+      if (action === "transferCancel") {
+        if (t.from_user_id !== uid && t.requested_by_user_id !== uid) return json({ error: "Nur Beteiligte können abbrechen" }, 403);
+        if (!ACTIVE.includes(t.status)) return json({ ok: true });
+        await db.from("vehicle_transfers").update({ status: "cancelled" }).eq("id", t.id);
+        return json({ ok: true });
+      }
+
+      if (!ACTIVE.includes(t.status) || !notExpired(t)) return json({ error: "Dieser Vorgang ist nicht mehr aktiv" }, 409);
+      const { data: v } = await db.from("vehicles").select("user_id").eq("id", t.vehicle_id).maybeSingle();
+      if (!v || v.user_id !== t.from_user_id) return json({ error: "Der Eigentümer hat sich inzwischen geändert — Vorgang ungültig" }, 409);
+
+      if (action === "transferConfirmSeller") {
+        if (t.from_user_id !== uid) return json({ error: "Nur der aktuelle Eigentümer kann bestätigen" }, 403);
+        if (b.agreed !== true) return json({ error: "Zustimmung zur Übertragung erforderlich" }, 400);
+        await db.from("vehicle_transfers").update({ seller_confirmed_at: nowIso(), seller_agreed_terms: true }).eq("id", t.id);
+        if (t.buyer_confirmed_at) return json(await finalizeTransfer(t));
+        return json({ vehicleId: t.vehicle_id, requestedByUserId: t.requested_by_user_id });
+      }
+
+      if (action === "transferConfirmBuyer") {
+        if (t.requested_by_user_id !== uid) return json({ error: "Nur wer die Übernahme beantragt hat, kann sie bestätigen" }, 403);
+        if (b.agreed !== true) return json({ error: "Zustimmung zu den Nutzungsbedingungen erforderlich" }, 400);
+        const vis = b.visibility && typeof b.visibility === "object" && !Array.isArray(b.visibility) ? b.visibility : {};
+        await db.from("vehicle_transfers").update({
+          buyer_confirmed_at: nowIso(), buyer_agreed_terms: true, buyer_visibility_choice: vis, to_user_id: uid,
+        }).eq("id", t.id);
+        if (t.seller_confirmed_at) return json(await finalizeTransfer({ ...t, to_user_id: uid }));
+        return json({ pending: true });
+      }
+      return json({ error: "Unbekannte Aktion" }, 400);
     }
 
     // Bei Fahrzeugübertragung: eigene Nachrichten des Verkäufers in den Chats
