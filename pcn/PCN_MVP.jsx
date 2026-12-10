@@ -3838,6 +3838,7 @@ function PCNInner() {
     setOpenSections(p=>({...p,[vid+"_"+section]:!p[vid+"_"+section]}));
     if(section==="findings"){ loadFindings(vid); loadBriefings(vid); }
     if(section==="trips") loadTrips(vid);
+    if(section==="emergency"){ const vv = vehicles[vid]; if(vv && (vv.userId===me?.id || vv.owner===me?.email || vv.userId===me?.email)) loadEmergencyProfiles(vid); }
   };
   const isOpen = (vid, section) => !!openSections[vid+"_"+section];
   // Ein Akkordeon-Abschnitt der Fahrzeugakte
@@ -9100,6 +9101,41 @@ Regeln:
                 alertTitle: legalDraftFor(v.id) ? "Angefangene Unfallmeldung" : "Unfallmeldung noch nicht gesendet",
                 content:(
                   <div>
+                    {/* ── Notfallprofile (ICE) — ganz oben, gut sichtbar ── */}
+                    {isOwn&&(
+                    <div style={{marginTop:12,marginBottom:14,background:"rgba(239,68,68,.08)",border:"1.5px solid #ef4444",borderRadius:12,padding:"12px"}}>
+                      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:8}}>
+                        <div style={{background:"#ef4444",borderRadius:8,padding:"5px 8px",display:"flex",alignItems:"center",gap:6,flexShrink:0,boxShadow:"0 1px 4px rgba(239,68,68,.4)"}}>
+                          <span style={{fontSize:18,fontWeight:900,color:"#fff",lineHeight:1}}>ICE</span>
+                          <span style={{width:22,height:22,borderRadius:"50%",background:"#fff",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                            <span style={{fontSize:18,fontWeight:900,color:"#ef4444",lineHeight:1}}>✚</span>
+                          </span>
+                        </div>
+                        <div style={{minWidth:0}}>
+                          <div style={{fontSize:16,fontWeight:800,color:C.white}}>Notfallprofile</div>
+                          <div style={{fontSize:12,color:C.muted}}>In Case of Emergency · Blutgruppe, Allergien, Kontakte</div>
+                        </div>
+                      </div>
+                      {emergencyProfiles.map(p=>(
+                        <div key={p.id} onClick={()=>setShowEmergencyEdit({...p,vehicleId:v.id})}
+                          style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:6,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                          <div>
+                            <div style={{fontSize:15,fontWeight:700,color:C.white}}>{p.name}</div>
+                            <div style={{fontSize:12,color:C.muted}}>Code: {p.accessCode} · {(p.contacts||[]).length} Kontakt(e)</div>
+                          </div>
+                          <span style={{fontSize:16,color:C.muted}}>›</span>
+                        </div>
+                      ))}
+                      <button onClick={()=>{loadEmergencyProfiles(v.id);setShowEmergencyEdit({vehicleId:v.id,name:"",accessCode:"",contacts:[{name:"",relationship:"",phone:""}]});}}
+                        style={{width:"100%",background:"#ef4444",border:"none",borderRadius:10,padding:"12px",color:"#fff",fontSize:16,fontWeight:800,cursor:"pointer",fontFamily:"'Inter',sans-serif",marginTop:2}}>
+                        ✚ {emergencyProfiles.length?"Weiteres Notfallprofil anlegen":"Notfallprofil anlegen"}
+                      </button>
+                      <div style={{fontSize:12,color:C.muted,marginTop:8,lineHeight:1.5}}>
+                        Für Ersthelfer im Ernstfall — Zugang nur mit 4-stelligem Code, den du hinter dem „Nur im Notfall abziehen“-Aufkleber im Fahrzeug notierst.
+                        {!priv.pub_ice&&<> Damit Ersthelfer den ICE-Knopf an der Akte sehen, in den Privatsphäre-Einstellungen „ICE-Button am Fahrzeug“ einschalten.</>}
+                      </div>
+                    </div>
+                    )}
                     {/* ── Pannenhilfe: schnell griffbereit im Ernstfall ── */}
                     <div style={{fontSize:12,fontWeight:700,color:C.white,letterSpacing:.2,marginTop:12,marginBottom:6}}>Pannenhilfe</div>
                     <div style={{display:"flex",gap:8}}>
@@ -9183,34 +9219,6 @@ Regeln:
                       </div>
                     )}
 
-                    {/* ── Notfallprofile (ICE) ── */}
-                    <div style={{marginTop:18,paddingTop:12,borderTop:`1px solid ${C.border}`}}>
-                      <div style={{marginBottom:8}}>
-                        <div style={{fontSize:12,fontWeight:700,color:C.white,letterSpacing:.2,marginBottom:6}}>Notfallprofile</div>
-                        <div style={{display:"flex",justifyContent:"flex-end"}}>
-                          <button onClick={()=>{loadEmergencyProfiles(v.id);setShowEmergencyEdit({vehicleId:v.id,name:"",accessCode:"",contacts:[{name:"",relationship:"",phone:""}]});}}
-                            style={{background:"none",border:"none",color:C.gold,fontSize:14,fontWeight:700,cursor:"pointer"}}>+ Hinzufügen</button>
-                        </div>
-                      </div>
-                      <div style={{fontSize:12,color:C.muted,marginBottom:8,lineHeight:1.5}}>
-                        Für Ersthelfer im Ernstfall — Zugang nur mit 4-stelligem Code, den du hinter dem "Nur im Notfall abziehen"-Aufkleber im Fahrzeug notierst.
-                      </div>
-                      {emergencyProfiles.length===0&&(
-                        <button onClick={()=>loadEmergencyProfiles(v.id)} style={{fontSize:13,color:C.muted,background:"none",border:"none",cursor:"pointer",textDecoration:"underline"}}>
-                          Profile laden
-                        </button>
-                      )}
-                      {emergencyProfiles.map(p=>(
-                        <div key={p.id} onClick={()=>setShowEmergencyEdit({...p,vehicleId:v.id})}
-                          style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:6,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                          <div>
-                            <div style={{fontSize:15,fontWeight:700,color:C.white}}>{p.name}</div>
-                            <div style={{fontSize:12,color:C.muted}}>Code: {p.accessCode} · {(p.contacts||[]).length} Kontakt(e)</div>
-                          </div>
-                          <span style={{fontSize:16,color:C.muted}}>›</span>
-                        </div>
-                      ))}
-                    </div>
                   </div>
                 )
               },
