@@ -207,6 +207,13 @@ async function cleanupOldTestData() {
     const l = await fn("charge-admin", { action: "login", password: "healthcheck-falsch-" + Date.now() });
     l.status === 401 && /Passwort/.test(l.error || "") ? ok("Lade-Dashboard: Anmeldung prüft Passwort") : bad("Lade-Dashboard: Anmeldung prüft Passwort", l.error || "unerwartete Antwort");
   }
+  // ── Lade-Plattform: Kunden-App (charge-support) – Station wie beim QR-Scan abrufen ──
+  {
+    const st = await fn("charge-support", { action: "station", station: "DE-TST-E0001" });
+    st.data?.station?.id === "DE-TST-E0001" && Array.isArray(st.data.station.connectors) ? ok("Kunden-App: Teststation abrufbar") : bad("Kunden-App: Teststation abrufbar", st.error || "keine Station");
+    const no = await fn("charge-support", { action: "station", station: "XX-UNBEKANNT-1" });
+    no.data && no.data.station === null ? ok("Kunden-App: unbekannte Station → keine Daten") : bad("Kunden-App: unbekannte Station → keine Daten", no.error || "unerwartete Antwort");
+  }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──
   // Kein echter Nutzer wird angefasst.
