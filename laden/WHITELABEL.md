@@ -7,7 +7,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
-| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` + `charge-park` ✅ im Repo + getestet (Auslieferung nach Freigabe) |
+| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · Rest: globale Eindeutigkeits-Indizes entfernen, Techniker-PINs eindeutig |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | offen |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
@@ -40,7 +40,7 @@ können – wer nicht will, vergibt nur intern.
 - Eigene Domains je Mandant (CNAME) oder Unterpfade `qar.gallery/laden/<mandant>/`.
 
 ## Sicherheitsregel bis Schritt 2 komplett ist
-Keinen zweiten Mandanten anlegen, bevor `charge-sim` und `charge-park` live sind.
+Alle Funktionen sind mandantenfähig (25.12.2026). Vor dem zweiten Mandanten noch:
 - `charge-sim`: Simulation vorerst nur für die Plattform (hc), Datenbank-Client auf hc begrenzt.
 - `charge-park`: Mandant aus Station, Partner-/Backend-Schlüssel (je Mandant) oder Dashboard-Token; Ladevorgangs-ID (`ext_id`) nur je Mandant eindeutig (Migration `20261225d`).
  Die globalen Eindeutigkeits-Indizes (Karte, Kunden-E-Mail,
