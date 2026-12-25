@@ -166,7 +166,7 @@ async function cleanupOldTestData() {
 
   // Geschützte Tabellen: dürfen mit dem öffentlichen Schlüssel NICHT lesbar
   // sein (Zugriff nur über die Edge Function pcn-secure).
-  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers"]) {
+  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers", "charge_tenant_providers", "charge_market_providers"]) {
     const r = await q(`${t}?select=*&limit=1`);
     r.error ? ok(`Gesperrt: ${t}`) : bad(`Gesperrt: ${t}`, "mit dem öffentlichen Schlüssel lesbar");
   }
@@ -191,6 +191,15 @@ async function cleanupOldTestData() {
     a.status === 401 ? ok("Service-App: Verwaltung ohne Anmeldung gesperrt") : bad("Service-App: Verwaltung ohne Anmeldung gesperrt", a.error || "antwortet ohne Anmeldung");
     const l = await fn("charge-field", { action: "login", pin: "00000000", station: "DE-TST-E0001" });
     l.status === 401 && /PIN/.test(l.error || "") ? ok("Service-App: PIN-Anmeldung prüft PIN") : bad("Service-App: PIN-Anmeldung prüft PIN", l.error || "unerwartete Antwort");
+  }
+  // ── Lade-Plattform: Auftragsbörse (charge-market) ──
+  {
+    const j = await fn("charge-market", { action: "jobs" });
+    j.data && Array.isArray(j.data.jobs) && j.data.registered === false ? ok("Auftragsbörse: öffentliche Liste abrufbar") : bad("Auftragsbörse: öffentliche Liste abrufbar", j.error || "unerwartete Antwort");
+    const m = await fn("charge-market", { action: "m_jobs" });
+    m.status === 401 ? ok("Auftragsbörse: Verwaltung ohne Anmeldung gesperrt") : bad("Auftragsbörse: Verwaltung ohne Anmeldung gesperrt", m.error || "antwortet ohne Anmeldung");
+    const p = await fn("charge-market", { action: "my" });
+    p.status === 401 ? ok("Auftragsbörse: Betriebsbereich ohne Anmeldung gesperrt") : bad("Auftragsbörse: Betriebsbereich ohne Anmeldung gesperrt", p.error || "antwortet ohne Anmeldung");
   }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──

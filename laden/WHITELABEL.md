@@ -7,7 +7,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
-| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · offen: `charge-market`, `charge-sim`, `charge-park` |
+| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ im Repo + getestet (Auslieferung nach Freigabe) · offen: `charge-sim`, `charge-park` |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | offen |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
@@ -27,13 +27,21 @@ können – wer nicht will, vergibt nur intern.
 - Datenmodell: `charge_market_providers` wird mandantenübergreifend (kein Mandantenfilter beim Bieter-Login),
   neue Tabelle `charge_tenant_providers` (tenant_id, provider_id, status: freigegeben/favorit/gesperrt),
   `charge_market_jobs.visibility` (`intern`/`public`), `charge_tenants.market_mode` (`intern`/`connected`).
+  ✅ Migration `20261225c_charge_market_tenants.sql` (hc = `connected`, bestehende Aufträge `public` → Verhalten unverändert).
+- **Umsetzung in `charge-market`:**
+  - Sichtbarkeit für Betriebe: eingeladen ODER vom Mandanten freigegeben/Favorit ODER (Mandant angeschlossen UND Auftrag öffentlich); nie bei Sperre durch den Mandanten.
+  - Angebote, Nachträge und Termine erhalten den Mandanten des Auftrags; Benachrichtigungen an dessen `NOTIFY_EMAIL`, Mail mit dessen Marke.
+  - Prüfung/Freigabe der Betriebe (`m_provider_set`) nur durch die Plattform (hc). Mandanten pflegen ihre Beziehung über `m_provider_link` (per id oder E-Mail des Betriebs).
+  - Kontakt und Service-Zugang nach Zuschlag gehören dem Mandanten (bei hc wie bisher am Betrieb, sonst in `charge_tenant_providers`).
+  - Börsenregeln (Crefo-Grenze, Nachtrags-Schwellen) und Absender plattformweit aus hc.
 
 ## Weitere Designfragen
 - QR-Codes: Stations-IDs bleiben global eindeutig (bestehende Aufkleber gültig); Mandant ergibt sich aus der Station.
 - Eigene Domains je Mandant (CNAME) oder Unterpfade `qar.gallery/laden/<mandant>/`.
 
 ## Sicherheitsregel bis Schritt 2 komplett ist
-Keinen zweiten Mandanten anlegen: `charge-market`, `charge-sim` und
+Keinen zweiten Mandanten anlegen: `charge-sim` und
 `charge-park` filtern noch nicht nach Mandant. Die globalen Eindeutigkeits-Indizes (Karte, Kunden-E-Mail,
 Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
 - Vor dem zweiten Mandanten: Techniker-PINs plattformweit eindeutig machen (Anmeldung ohne Station sucht mandantenübergreifend).
+  Die Börse vergibt PINs bereits plattformweit eindeutig; ein Betrieb mit Zugängen bei mehreren Mandanten erhält eine gemeinsame PIN.
