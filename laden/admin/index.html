@@ -415,6 +415,14 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .iv-g{margin-bottom:8px}.iv-gh{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:6px 0 4px}
 .iv-r{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;margin-bottom:4px;background:#fff}.iv-n{flex:1;min-width:0;font-size:13.5px;overflow-wrap:break-word}
 .iv-q{display:flex;align-items:center;gap:3px}.iv-qty{width:46px!important;text-align:center;padding:5px!important}
+.dsp{border:1.5px solid #f0d9a0;background:#fffaf0;border-radius:12px;padding:12px 14px;margin:0 0 14px}
+.dsp.tech{border-color:#bfe5d2;background:#f2fbf6}.dsp.market{border-color:#c7d2fe;background:#f5f7ff}.dsp.remote{border-color:#e2e8f0;background:#f8fafc}
+.dsp.done{border-color:var(--line);background:#fafafa;font-size:14px}
+.dsp-h{font-size:12.5px;font-weight:700;color:var(--muted);letter-spacing:.2px;display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.dsp-main{font-size:16px;margin-bottom:4px}.dsp-why{font-size:13px;color:#555;line-height:1.5}
+.dsp-act{gap:6px;margin-top:10px;flex-wrap:wrap}.dsp-sent{margin-top:10px;font-size:13.5px}
+.dsp-panel .dsp{margin:6px 0 0}.dsp-row{padding:10px 0;border-top:1px solid var(--line)}.dsp-meta{font-size:13.5px}
+.dsp-panel.ok{font-size:14px;color:#14532d;background:#f2fbf6;border-color:#bfe5d2}
 </style>
 </head>
 <body>
@@ -1404,7 +1412,7 @@ async function renderInc(no,box){
       ["Ladepunkt",esc(i.connector?cpLabel(st,i.connector):"📍 Standort allgemein")+(evseOf(st,i.connector)?` · <code>${esc(evseOf(st,i.connector))}</code>`:"")],["Problem",esc(i.title||"–")],...(i.reported_by?[["Gemeldet von",`🔧 ${esc(i.reported_by.name)}${i.reported_by.company?" · "+esc(i.reported_by.company):""} <span class="muted">(${esc(FROLES[i.reported_by.role]||"Field-Service")})</span>`],["Beschreibung",esc(i.reported_by.desc||"–")+'<div class="i-fphoto"></div>']]:[]),
       ["Erste Meldung",new Date(i.created_at).toLocaleString("de-DE")],["Letzte Meldung",new Date(i.last_report_at).toLocaleString("de-DE")],["Meldungen",i.reports+"×"],["Standort bei Meldung",(()=>{ const L=(r.reports||[]).map(x=>custGeo(x.data&&x.data.geo,stOf(i.station_id))).filter(Boolean); return L.length?L.map(g=>geoLine(g)).join("<br>"):'<span class="muted">nicht übermittelt</span>'; })()],
       ["Info-Mail an",(i.subscribers||[]).length?(i.subscribers.map(x=>esc(x.email)).join(", ")):"–"],...(i.resolved_at?[["Erledigt",new Date(i.resolved_at).toLocaleString("de-DE")]]:[])];
-    box.innerHTML=`<div class="i-tl">${incTimeline(i,r.reports)}</div><div class="akte-grid">
+    box.innerHTML=`<div class="i-tl">${incTimeline(i,r.reports)}</div><div class="i-dsp"></div><div class="akte-grid">
       <div><h3>Störung</h3><dl>${facts.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
         <h3 style="margin-top:16px">Bearbeitung</h3>
         <div class="row"><select class="i-status" style="width:auto">${Object.entries(TST).map(([k,v])=>`<option value="${k}" ${k===i.status?"selected":""}>${v[0]}</option>`).join("")}</select></div>
@@ -1421,6 +1429,7 @@ async function renderInc(no,box){
       if(s2==="erledigt"&&i.status!=="erledigt"&&!confirm(`${i.ticket_no} auf „erledigt“ setzen? Der Ladepunkt wird in der App wieder freigegeben${(i.subscribers||[]).length?" und "+i.subscribers.length+" Kunde(n) per Mail informiert":""}.`)) return;
       const res=await api("update_incident",{ticket_no:no,status:s2,note}); toast(res.informed?`Gespeichert ✓ · ${res.informed} Kunde(n) informiert`:"Gespeichert ✓"); loadIncidents(); }catch(e){ toast(e.message,true); } };
     if(box.querySelector(".i-mkt")) box.querySelector(".i-mkt").onclick=()=>mkNew("stoerung",i.ticket_no); mkSrcWire(box);
+    dspFill(box.querySelector(".i-dsp"),i,(reload)=>{ if(reload) renderInc(no,box); });
     wireCust(box);
     if(i.reported_by&&i.reported_by.photo) (async()=>{ try{ const rb=(await fapi("incident_field_info",{ticket_no:i.ticket_no})).reported_by; const el=box.querySelector(".i-fphoto"); if(el&&rb&&rb.photo_url) el.innerHTML=`<a href="${esc(rb.photo_url)}" target="_blank" rel="noopener"><img src="${esc(rb.photo_url)}" style="width:160px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line);margin-top:6px"></a>`; }catch(e){} })();
     (async()=>{ try{ const v=(await fapi("report_list",{q:i.ticket_no})).reports.filter(x=>x.ticket_no===i.ticket_no); const t=box.querySelector(".i-tl"); if(t) t.innerHTML=incTimeline(i,r.reports,v); }catch(e){} })();
@@ -1433,6 +1442,112 @@ async function renderInc(no,box){
       try{ await navigator.clipboard.writeText(txt); e.target.textContent="Kopiert ✓"; }catch(err){ toast("Kopieren nicht möglich",true); } };
   }catch(e){ box.innerHTML=`<span class="muted">${esc(e.message)}</span>`; }
 }
+
+/* ---------- Dispatch-Vorschlag: Störung → bekannter Techniker oder Auftragsbörse ----------
+   Bei jeder offenen Störung schlägt das System vor, wer sie übernehmen soll. Ausgeführt
+   wird erst nach Freigabe durch den Admin (ein Klick). Grundlage, alles transparent angezeigt:
+   • Fall: Art der Störung (Kunden-Flow / Field-Meldung) → Gewerk und Dringlichkeit
+   • Ressourcen: aktive Kontakte mit Service-Zugang, passender Rolle und Zuständigkeit für
+     den Standort; Auslastung = offene Störungen + offene Mängel + heutige Termine
+   • Kein passender freier Techniker → Auftragsbörse (Frist je nach Dringlichkeit)
+   Entscheidungen werden als Notiz an der Störung protokolliert ("🤖 Dispatch …"). */
+const DSP_MAXLOAD=3;
+const DSP_GEWERK={technik:{l:"Technik",roles:["technik","elektro","fremdfirma"],cat:"technik"},elektro:{l:"Elektro (Elektrofachkraft)",roles:["elektro","fremdfirma"],cat:"elektro"}};
+const DSP_PRIO={sofort:{l:"sofort",cls:"warn",n:3,hrs:2},hoch:{l:"hoch",cls:"warn",n:2,hrs:24},normal:{l:"normal",cls:"amber",n:1,hrs:72},niedrig:{l:"niedrig",cls:"",n:0,hrs:120}};
+function dspCase(i){
+  const f=i.flow||"", t=String(i.title||"");
+  const C={danger:["elektro","sofort","Gefahr gemeldet – Elektrofachkraft vor Ort, Ladepunkt sperren"],
+    stuck:["technik","hoch","Stecker steckt fest – Kunde kommt nicht weg"],
+    nostart:["technik","normal","Ladevorgang startet nicht",1],abort:["technik","normal","Ladevorgang bricht ab",1],
+    dispCharger:["technik","normal","Display / Fehlermeldung an der Säule",1],dispTerminal:["technik","normal","Bezahlterminal gestört",1],
+    credit:["technik","niedrig","Kreditkarte am Terminal",1],card:["technik","niedrig","Ladekarte / App wird nicht erkannt",2]}[f];
+  let [gew,prio,why,remote]=C||(/kabel|stecker|beschädig|brand|rauch|geruch|strom|spannung|isolation/i.test(t)?["elektro","hoch","Beschädigung an Kabel/Stecker"]:["technik","normal",t||"Störung"]);
+  const bump=()=>{ prio=prio==="niedrig"?"normal":prio==="normal"?"hoch":prio; };
+  const extra=[];
+  if((i.reports||0)>=3){ bump(); extra.push(`${i.reports} Meldungen`); }
+  if(i.escalated_at){ bump(); extra.push("Charger aus"); }
+  const ageH=(Date.now()-new Date(i.created_at))/36e5; if(ageH>24){ bump(); extra.push(`seit ${fmtDur(Date.now()-new Date(i.created_at))} offen`); }
+  return {gew,prio,why,remote:remote||0,extra};
+}
+function dspDispatched(i){ const jobs=mkSrcActive("stoerung",i.ticket_no);
+  if(jobs.length) return {via:"market",job:jobs[0]};
+  if((i.field_staff||[]).length) return {via:"tech",staff:i.field_staff};
+  const n=(i.notes||[]).slice().reverse().find(n=>/^🤖 (Dispatch|Vorschlag verworfen)/.test(n.text||""));
+  if(n&&/verworfen/.test(n.text)) return {via:"declined",at:n.at};
+  return null; }
+// Auslastung je Kontakt: offene Störungen + offene Mängel + heutige Termine
+async function dspLoads(openIncDetails){
+  const L={}; const add=(ids)=>(ids||[]).forEach(id=>L[id]=(L[id]||0)+1);
+  (openIncDetails||[]).forEach(i=>add(i.field_staff));
+  try{ (await fapi("defect_list",{status:"open"})).defects.forEach(d=>add(d.field_staff)); }catch(e){}
+  try{ const t=isoD(Date.now()); (await fapi("schedule",{from:t,to:t})).items.filter(x=>x.type==="termin"&&!x.done&&isoD(x.at)===t).forEach(x=>add(x.assign_staff)); }catch(e){}
+  return L; }
+function dspSuggest(i,loads){
+  const c=dspCase(i), g=DSP_GEWERK[c.gew], pr=DSP_PRIO[c.prio];
+  const cand=(FSTAFF||[]).filter(x=>x.active&&g.roles.includes(x.role)&&(!(x.stations||[]).length||x.stations.includes(i.station_id)))
+    .map(x=>({x,load:loads[x.id]||0,pref:(c.gew==="elektro"&&x.role==="elektro")||(c.gew==="technik"&&x.role==="technik")?0:1}))
+    .sort((a,b)=>a.load-b.load||a.pref-b.pref||(a.x.hourly_rate||999)-(b.x.hourly_rate||999));
+  const free=cand.filter(k=>k.load<DSP_MAXLOAD), base={case:c,gewerk:g,prio:pr,cand};
+  if(c.remote===2&&(i.reports||0)<3&&!i.escalated_at)
+    return {...base,kind:"remote",tech:free[0]||null,reason:"Meist ein Backend-/Autorisierungsthema (eMSP, Freischaltung). Erst aus der Ferne prüfen – vor Ort nur, wenn das nichts bringt."};
+  if(free.length){ const k=free[0];
+    return {...base,kind:"tech",tech:k,reason:`${k.x.name}${k.x.company?" ("+k.x.company+")":""} · ${FROLES[k.x.role]||k.x.role} · für diesen Standort zuständig · Auslastung ${k.load}/${DSP_MAXLOAD}`+(c.remote?" · vorher Fernneustart probieren":"")}; }
+  return {...base,kind:"market",tech:null,reason:cand.length?`Alle ${cand.length} passenden Kontakte ausgelastet (≥ ${DSP_MAXLOAD} offene Einsätze)`:`Kein bekannter Kontakt mit Rolle ${g.roles.map(r=>FROLES[r]||r).join(" / ")} für diesen Standort`}; }
+function dspDeadline(prio){ return new Date(Date.now()+Math.max(2,prio.hrs)*36e5); }
+function dspCardHTML(i,sug,done){
+  const st=stOf(i.station_id);
+  if(done){ const t=done.via==="market"?`🤝 In der Auftragsbörse: <code>${esc(done.job.job_no)}</code> · ${esc((MK_ST[done.job.status]||[done.job.status])[0])}`
+      :done.via==="tech"?`🔧 Zugewiesen: ${esc(done.staff.map(id=>(FSTAFF.find(x=>x.id===id)||{}).name||"Person").join(", "))}`
+      :`Vorschlag verworfen (${fmtDT(done.at)}) – manuell disponieren`;
+    return `<div class="dsp done"><div class="dsp-h">🤖 Dispatch</div><div>${t}</div></div>`; }
+  const k=sug.tech, pr=sug.prio;
+  const head=sug.kind==="tech"?`🔧 Bekannter Techniker: <b>${esc(k.x.name)}</b>`:sug.kind==="market"?"🤝 Auftragsbörse ausschreiben":"🖥 Erst Fernprüfung";
+  return `<div class="dsp ${sug.kind}"><div class="dsp-h">🤖 Dispatch-Vorschlag <span class="badge ${pr.cls}">Dringlichkeit ${pr.l}</span></div>
+    <div class="dsp-main">${head}</div>
+    <div class="dsp-why">${esc(sug.case.why)}${sug.case.extra.length?" · "+esc(sug.case.extra.join(" · ")):""} · Gewerk ${esc(sug.gewerk.l)}<br>${esc(sug.reason)}</div>
+    ${sug.kind==="market"?`<div class="dsp-why">Angebotsfrist: ${fmtDT(dspDeadline(pr))} · Ausführung ab ${d2(Date.now())}</div>`:""}
+    <div class="row dsp-act">
+      ${sug.kind==="tech"?`<button class="btn sm dsp-ok" data-do="tech">✓ Freigeben: ${esc(k.x.name)} beauftragen</button><button class="btn ghost sm" data-do="market">Stattdessen Börse</button>`
+       :sug.kind==="market"?`<button class="btn sm dsp-ok" data-do="market">✓ Freigeben: ausschreiben</button>${sug.cand[0]?`<button class="btn ghost sm" data-do="tech">Trotzdem ${esc(sug.cand[0].x.name)}</button>`:""}`
+       :`<button class="btn sm dsp-ok" data-do="remote">✓ Fernprüfung übernehme ich</button>${k?`<button class="btn ghost sm" data-do="tech">Vor Ort: ${esc(k.x.name)}</button>`:""}<button class="btn ghost sm" data-do="market">Börse</button>`}
+      <button class="btn ghost sm" data-do="no">Verwerfen</button></div>
+    <div class="dsp-out"></div></div>`; }
+async function dspRun(i,sug,what,box,onDone){
+  const out=box.querySelector(".dsp-out"), st=stOf(i.station_id), place=`${st?(st.project_id||st.id):i.station_id}${st&&st.address?" · "+st.address:""}`, lp=i.connector?cpLabel(st,i.connector):"Standort allgemein";
+  try{
+    if(what==="tech"){ const k=sug.tech||sug.cand[0]; if(!k) return toast("Kein Techniker verfügbar",true);
+      await fapi("incident_assign",{ticket_no:i.ticket_no,field_hidden:false,field_roles:i.field_roles||[],field_companies:i.field_companies||[],field_staff:[...new Set([...(i.field_staff||[]),k.x.id])]});
+      await api("update_incident",{ticket_no:i.ticket_no,status:i.status==="neu"?"in_arbeit":i.status,note:`🤖 Dispatch freigegeben: ${k.x.name}${k.x.company?" ("+k.x.company+")":""} · ${FROLES[k.x.role]||k.x.role} · Dringlichkeit ${sug.prio.l}`});
+      const txt=`Störung ${i.ticket_no} – bitte übernehmen\n\nStandort: ${place}\nLadepunkt: ${lp}\nProblem: ${i.title||"–"}\nDringlichkeit: ${sug.prio.l}\n\nDetails und Protokoll in der Service-App am QR-Code (Service-Zugang mit deiner PIN).`;
+      out.innerHTML=`<div class="dsp-sent">✅ ${esc(k.x.name)} zugewiesen – die Störung erscheint im Service-Zugang. Jetzt kurz Bescheid geben:
+        <div class="row" style="margin-top:6px">${k.x.phone?`<a class="btn ghost sm" href="tel:${esc(k.x.phone)}">📞 ${esc(k.x.phone)}</a>`:""}${k.x.email?`<a class="btn ghost sm" href="mailto:${esc(k.x.email)}?subject=${encodeURIComponent("Störung "+i.ticket_no+" – "+(i.title||""))}&body=${encodeURIComponent(txt)}">✉️ E-Mail</a>`:""}<button class="btn ghost sm dsp-copy">📋 Text kopieren</button></div></div>`;
+      const cp=out.querySelector(".dsp-copy"); if(cp) cp.onclick=async()=>{ try{ await navigator.clipboard.writeText(txt); cp.textContent="Kopiert ✓"; }catch(e){ toast("Kopieren nicht möglich",true); } };
+      toast(`${k.x.name} beauftragt ✓`); i.field_staff=[...new Set([...(i.field_staff||[]),k.x.id])]; box.querySelectorAll(".dsp-act button").forEach(b=>b.disabled=true); if(onDone) onDone(false); return; }
+    if(what==="market"){ const dl=dspDeadline(sug.prio);
+      await mkNew("stoerung",i.ticket_no,undefined,{bid_deadline:dl.toISOString(),desired_from:isoD(Date.now()),desired_to:isoD(+dl+3*864e5),_dsp:`Dringlichkeit ${sug.prio.l} · ${sug.reason}`});
+      MKSRC_T=0; return; }
+    if(what==="remote"){ await api("update_incident",{ticket_no:i.ticket_no,status:i.status==="neu"?"in_arbeit":i.status,note:"🤖 Dispatch freigegeben: Fernprüfung durch Disposition"}); toast("Übernommen ✓ – Notiz gespeichert"); if(onDone) onDone(true); return; }
+    if(what==="no"){ const why=prompt("Vorschlag verwerfen – kurzer Grund (optional):",""); if(why===null) return;
+      await api("update_incident",{ticket_no:i.ticket_no,note:"🤖 Vorschlag verworfen"+(why?": "+why:"")}); toast("Verworfen"); if(onDone) onDone(true); }
+  }catch(e){ toast(e.message,true); } }
+// Störungsakte: Vorschlag oben anzeigen
+async function dspFill(el,i,onDone){ if(!el||i.status==="erledigt") return;
+  await Promise.all([ensureStaff(),mkSrcLoad()]);
+  const done=dspDispatched(i); if(done){ el.innerHTML=dspCardHTML(i,null,done); return; }
+  let open=[]; try{ const r=await api("incidents",{filter:"open"}); open=await Promise.all(r.incidents.filter(x=>x.ticket_no!==i.ticket_no).slice(0,40).map(x=>api("incident",{ticket_no:x.ticket_no}).then(d=>d.incident).catch(()=>null))); }catch(e){}
+  const sug=dspSuggest(i,await dspLoads([i,...open.filter(Boolean)]));
+  el.innerHTML=dspCardHTML(i,sug); el.querySelectorAll("[data-do]").forEach(b=>b.onclick=()=>dspRun(i,sug,b.dataset.do,el.querySelector(".dsp"),onDone)); }
+// Übersicht: alle offenen Störungen ohne Disposition mit Vorschlag
+async function dspPanel(el){ if(!el) return;
+  try{ await Promise.all([ensureStaff(),mkSrcLoad(true)]);
+    const r=await api("incidents",{filter:"open"}); const det=(await Promise.all(r.incidents.slice(0,40).map(x=>api("incident",{ticket_no:x.ticket_no}).then(d=>d.incident).catch(()=>null)))).filter(Boolean);
+    const loads=await dspLoads(det), todo=det.filter(i=>!dspDispatched(i)).map(i=>({i,sug:dspSuggest(i,loads)})).sort((a,b)=>b.sug.prio.n-a.sug.prio.n||new Date(a.i.created_at)-new Date(b.i.created_at));
+    if(!todo.length){ el.innerHTML=det.length?`<div class="card dsp-panel ok">🤖 Alle ${det.length} offenen Störungen sind disponiert.</div>`:""; return; }
+    el.innerHTML=`<div class="card dsp-panel"><h2 style="margin:0 0 4px">🤖 Freigaben offen <span class="badge warn">${todo.length}</span></h2><p class="sub" style="margin:0 0 8px">Vorschlag je Störung – mit einem Klick freigeben, Börse wählen oder verwerfen.</p>
+      ${todo.map(({i},n)=>{ const st=stOf(i.station_id); return `<div class="dsp-row"><div class="dsp-meta"><code>${esc(i.ticket_no)}</code> <b>${esc(st?(st.project_id||st.id):i.station_id)}</b> · ${esc(i.connector?cpLabel(st,i.connector):"Standort")} · ${esc(i.title||"")} <span class="muted">· ${fmtDT(i.created_at)}</span></div><div class="dsp-slot" data-n="${n}"></div></div>`; }).join("")}</div>`;
+    todo.forEach(({i,sug},n)=>{ const slot=el.querySelector(`.dsp-slot[data-n="${n}"]`); slot.innerHTML=dspCardHTML(i,sug);
+      slot.querySelectorAll("[data-do]").forEach(b=>b.onclick=()=>dspRun(i,sug,b.dataset.do,slot.querySelector(".dsp"),(reload)=>{ if(reload) dspPanel(el); })); });
+  }catch(e){ el.innerHTML=""; } }
 
 /* ---------- Kunden (CRM) ---------- */
 const normC=v=>String(v||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
@@ -2370,7 +2485,7 @@ async function loadOverview(){
     const topP={}; inWin.forEach(i=>{ const k=i.title||"Sonstiges"; topP[k]=(topP[k]||0)+1; });
     const top=Object.entries(topP).sort((a,b)=>b[1]-a[1]).slice(0,6), topMax=Math.max(1,...top.map(x=>x[1]));
     const pctTxt=p=>(Math.floor(p*10)/10).toLocaleString("de-DE",{minimumFractionDigits:1})+" %";
-    box.innerHTML=`<div class="kpis">
+    box.innerHTML=`<div id="dspPanel"></div><div class="kpis">
       <div class="kpi link ${avail<98?"bad":""}" data-go="avail"><div class="k">Verfügbarkeit Ø ›</div><div class="v">${pctTxt(avail)}</div><div class="s">aus Störungsmeldungen · ${cpN} Ladepunkte</div></div>
       <div class="kpi link ${openNow?"bad":""}" data-go="open"><div class="k">Offene Störungen ›</div><div class="v">${openNow}</div><div class="s">${openNow?"⚠ in der App als gestört markiert":"✓ alles frei"}</div></div>
       <div class="kpi link" data-go="new"><div class="k">Neue Störungen ›</div><div class="v">${inWin.length}</div><div class="s">${inWin.reduce((a,i)=>a+i.reports,0)} Meldungen von Kunden</div></div>
@@ -2405,6 +2520,7 @@ async function loadOverview(){
         ${top.length?top.map(([t,n])=>`<div class="hb" data-tip="${esc(t)}: ${n} Störung(en)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t)}</span><div><div class="t" style="width:${n/topMax*100}%"></div></div><b>${n}</b></div>`).join(""):'<div class="muted">Keine Störungen im Zeitraum 🎉</div>'}
       </div>
     </div>`;
+    dspPanel($("#dspPanel"));
     OV_HEAT={inc:r.incidents.filter(i=>+new Date(i.created_at)>=F&&+new Date(i.created_at)<=T),daily:r.daily}; drawHeat();
     box.querySelectorAll(".kpi[data-go]").forEach(k=>k.onclick=()=>{ const g=k.dataset.go;
       if(g==="avail") return $("#availCard").scrollIntoView({behavior:"smooth"});
@@ -2508,10 +2624,12 @@ function mkSrcBox(type,ref){ const l=mkSrcJobs(type,ref); if(!l.length) return "
     return `<a href="#" class="mk-src-a" data-mkj="${esc(j.id)}"><span>🤝 <b>Auftragsbörse</b> <code>${esc(j.job_no)}</code></span><span class="badge ${st[1]}">${esc(st[0])}</span>${j.status==="offen"?`<span class="muted">${j.bids} Angebot(e)</span>`:""}${j.exec_at?`<span class="muted">📅 ${fmtDT(j.exec_at)}</span>`:j.desired_from?`<span class="muted">📅 ab ${d2(j.desired_from)}</span>`:""}${j.nt_open?`<span class="badge warn">📝 Nachtrag</span>`:""}<span class="mk-src-go">öffnen ›</span></a>`; }).join("")}</div>`; }
 function mkSrcWire(root){ root.querySelectorAll("[data-mkj]").forEach(a=>a.onclick=e=>{ e.preventDefault(); mkJob(a.dataset.mkj); }); }
 
-async function mkNew(type,ref,station){
+async function mkNew(type,ref,station,over){
   const ex=(await mkSrcLoad(true), mkSrcActive(type,ref));
   if(ex.length&&!confirm(`Dazu gibt es schon den Auftrag ${ex[0].job_no} (${(MK_ST[ex[0].status]||[ex[0].status])[0]}) in der Auftragsbörse.\n\nTrotzdem einen weiteren Auftrag anlegen?`)){ mkJob(ex[0].id); return; }
-  try{ await mkMeta(); const r=await mapi("m_source",{type,ref,station}); mkEdit(r.prefill); }catch(e){ toast(e.message,true); }
+  try{ await mkMeta(); const r=await mapi("m_source",{type,ref,station}); const pf={...r.prefill};
+    if(over){ const {_dsp,...o}=over; Object.assign(pf,o); if(_dsp) pf.description=`${pf.description||""}${pf.description?"\n\n":""}[Vorschlag Disposition] ${_dsp}`.trim(); }
+    mkEdit(pf); }catch(e){ toast(e.message,true); }
 }
 async function mkEdit(j){
   const m=await mkMeta(), isNew=!j.id;
