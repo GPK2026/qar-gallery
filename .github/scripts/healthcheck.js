@@ -166,7 +166,7 @@ async function cleanupOldTestData() {
 
   // Geschützte Tabellen: dürfen mit dem öffentlichen Schlüssel NICHT lesbar
   // sein (Zugriff nur über die Edge Function pcn-secure).
-  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers", "charge_tenant_providers", "charge_market_providers"]) {
+  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers", "charge_tenant_providers", "charge_market_providers", "charge_park_claims", "charge_sessions"]) {
     const r = await q(`${t}?select=*&limit=1`);
     r.error ? ok(`Gesperrt: ${t}`) : bad(`Gesperrt: ${t}`, "mit dem öffentlichen Schlüssel lesbar");
   }
@@ -200,6 +200,17 @@ async function cleanupOldTestData() {
     m.status === 401 ? ok("Auftragsbörse: Verwaltung ohne Anmeldung gesperrt") : bad("Auftragsbörse: Verwaltung ohne Anmeldung gesperrt", m.error || "antwortet ohne Anmeldung");
     const p = await fn("charge-market", { action: "my" });
     p.status === 401 ? ok("Auftragsbörse: Betriebsbereich ohne Anmeldung gesperrt") : bad("Auftragsbörse: Betriebsbereich ohne Anmeldung gesperrt", p.error || "antwortet ohne Anmeldung");
+  }
+  // ── Lade-Plattform: Parken (charge-park) und Simulation (charge-sim) ──
+  {
+    const s = await fn("charge-park", { action: "site", station: "DE-TST-E0001" });
+    s.data && typeof s.data.enabled === "boolean" ? ok("Parken: Standort-Auskunft abrufbar") : bad("Parken: Standort-Auskunft abrufbar", s.error || "unerwartete Antwort");
+    const c = await fn("charge-park", { action: "check", plate: "B-AB 1234" });
+    c.status === 401 ? ok("Parken: Kennzeichen-Prüfung nur mit Partner-Schlüssel") : bad("Parken: Kennzeichen-Prüfung nur mit Partner-Schlüssel", c.error || "antwortet ohne Schlüssel");
+    const o = await fn("charge-park", { action: "p_overview" });
+    o.status === 401 ? ok("Parken: Verwaltung ohne Anmeldung gesperrt") : bad("Parken: Verwaltung ohne Anmeldung gesperrt", o.error || "antwortet ohne Anmeldung");
+    const m = await fn("charge-sim", { action: "catalog" });
+    m.status === 401 ? ok("Simulation: ohne Anmeldung gesperrt") : bad("Simulation: ohne Anmeldung gesperrt", m.error || "antwortet ohne Anmeldung");
   }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──
