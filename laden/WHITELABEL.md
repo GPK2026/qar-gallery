@@ -12,7 +12,22 @@ Plattform-Betreiber an (kein Self-Signup).
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
 
-## Offene Designfragen
-- Auftragsbörse: Betriebe mandantenübergreifend (ein Marktplatz für alle Betreiber) oder je Mandant getrennt?
+## Auftragsbörse: ein gemeinsamer Marktplatz (Entscheidung 25.12.2026)
+Zielbild: eine große Bidding-Plattform, an die Betreiber und Asset-Owner sich anschließen
+können – wer nicht will, vergibt nur intern.
+
+- **Mandant-Einstellung „Börse“:** `intern` (Standard) oder `angeschlossen`.
+- **Je Auftrag Sichtbarkeit:**
+  - `intern` – nur die eigenen Kontakte/Techniker und vom Mandanten freigegebenen Betriebe sehen und bieten.
+  - `öffentlich` – zusätzlich alle verifizierten Betriebe der Plattform (nur wenn der Mandant angeschlossen ist).
+- **Betriebe (Bieter) sind plattformweit:** ein Konto, Verifizierung (Dokumente, Crefo, Zertifikate) einmal durch die Plattform, Bewertungen über alle Mandanten hinweg.
+  Mandanten pflegen dazu eigene Beziehungen: Favoriten, gesperrt, „intern freigegeben“.
+- **Daten im Auftrag:** Bieter sehen nur, was für die Ausführung nötig ist (Ort grob öffentlich, Details nach Registrierung, Kundendaten nie).
+- **Dispatch-Vorschlag:** bei `intern` nur eigene Techniker/Betriebe; bei `angeschlossen` als Rückfall die öffentliche Börse.
+- Datenmodell: `charge_market_providers` wird mandantenübergreifend (kein Mandantenfilter beim Bieter-Login),
+  neue Tabelle `charge_tenant_providers` (tenant_id, provider_id, status: freigegeben/favorit/gesperrt),
+  `charge_market_jobs.visibility` (`intern`/`public`), `charge_tenants.market_mode` (`intern`/`connected`).
+
+## Weitere Designfragen
 - QR-Codes: Stations-IDs bleiben global eindeutig (bestehende Aufkleber gültig); Mandant ergibt sich aus der Station.
 - Eigene Domains je Mandant (CNAME) oder Unterpfade `qar.gallery/laden/<mandant>/`.
