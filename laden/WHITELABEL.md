@@ -7,7 +7,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
-| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ im Repo + getestet (Auslieferung nach Freigabe) · offen: `charge-sim`, `charge-park` |
+| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · offen: `charge-sim`, `charge-park` |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | offen |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
