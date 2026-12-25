@@ -195,9 +195,17 @@ async function cleanupOldTestData() {
 
   // Geschützte Tabellen: dürfen mit dem öffentlichen Schlüssel NICHT lesbar
   // sein (Zugriff nur über die Edge Function pcn-secure).
-  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings"]) {
+  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers"]) {
     const r = await q(`${t}?select=*&limit=1`);
     r.error ? ok(`Gesperrt: ${t}`) : bad(`Gesperrt: ${t}`, "mit dem öffentlichen Schlüssel lesbar");
+  }
+
+  // ── Lade-Plattform: Betreiber-Dashboard (charge-admin) antwortet, ohne Zugangsdaten ──
+  {
+    const a = await fn("charge-admin", { action: "list" });
+    a.status === 401 ? ok("Lade-Dashboard: ohne Anmeldung gesperrt") : bad("Lade-Dashboard: ohne Anmeldung gesperrt", a.error || "antwortet ohne Anmeldung");
+    const l = await fn("charge-admin", { action: "login", password: "healthcheck-falsch-" + Date.now() });
+    l.status === 401 && /Passwort/.test(l.error || "") ? ok("Lade-Dashboard: Anmeldung prüft Passwort") : bad("Lade-Dashboard: Anmeldung prüft Passwort", l.error || "unerwartete Antwort");
   }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──
