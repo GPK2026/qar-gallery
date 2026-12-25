@@ -8,7 +8,7 @@ Plattform-Betreiber an (kein Self-Signup).
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
 | 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | ✅ fertig (25.12.2026): Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v19, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · globale Eindeutigkeit abgelöst + PINs plattformweit eindeutig ✅ |
-| 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ live (25.12.2026: charge-admin v15, -field v20, -market v10, -park v4, -sim v3) – Details unten |
+| 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ live inkl. Zugang beantragen (25.12.2026: charge-admin v16, -field v21, -market v11, -park v5, -sim v4) – Details unten |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
 
