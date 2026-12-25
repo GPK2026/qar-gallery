@@ -239,3 +239,7 @@ revoke all on function public.charge_cust_json(uuid, text), public.charge_admin_
 grant execute on function public.charge_cust_json(uuid, text), public.charge_admin_customer(uuid, text), public.charge_admin_customers(text, integer, text),
   public.charge_admin_daily(timestamptz, timestamptz, text, text), public.charge_admin_import_customers(jsonb, text), public.charge_admin_save_customer(jsonb, text),
   public.charge_admin_search(text, timestamptz, timestamptz, integer, text), public.charge_link_customer(uuid, text, text, text, text, text, text) to service_role;
+
+-- (2c, live 25.12.2026) Einstellungen je Mandant: Primärschlüssel (tenant_id, key) statt (key)
+alter table public.charge_support_config drop constraint charge_support_config_pkey;
+alter table public.charge_support_config add primary key (tenant_id, key);
