@@ -565,13 +565,18 @@ CE_ROLE_KEY",
       if (!LINKS.has(k))
         LINKS.set(
           k,
-          (await iRaw.from("charge_tenant_providers").select("*").eq("tenant_id", t).eq("provider_id", pid).maybeSingle()).data || null,
+          await (async () => {
+            const { data, error } = await iRaw.from("charge_tenant_providers").select("*").eq("tenant_id", t).eq("provider_id", pid).maybeSingle();
+            if (error) throw new Error("charge_tenant_providers: " + error.message); // sonst stilles „keine Verknüpfung“ (inkl. Sperren!)
+            return data || null;
+          })(),
         );
       return LINKS.get(k);
     },
     preloadLinks = async (pid) => {
       if (pid) {
-        const { data: rows } = await iRaw.from("charge_tenant_providers").select("*").eq("provider_id", pid);
+        const { data: rows, error } = await iRaw.from("charge_tenant_providers").select("*").eq("provider_id", pid);
+        if (error) throw new Error("charge_tenant_providers: " + error.message);
         for (const r of rows || []) LINKS.set(r.tenant_id + "|" + pid, r);
       }
       const { data: ts } = await iRaw.from("charge_tenants").select("id,name,brand,active,market_mode");

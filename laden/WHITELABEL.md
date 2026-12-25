@@ -8,7 +8,7 @@ Plattform-Betreiber an (kein Self-Signup).
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
 | 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | ✅ fertig (25.12.2026): Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v19, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · globale Eindeutigkeit abgelöst + PINs plattformweit eindeutig ✅ |
-| 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ im Repo + getestet (Auslieferung nach Freigabe) – Details unten |
+| 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ live (25.12.2026: charge-admin v15, -field v20, -market v10, -park v4, -sim v3) – Details unten |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
 
@@ -59,3 +59,4 @@ Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
 - Rolle wird bei jeder Anfrage aus der Datenbank gelesen: Rollenwechsel und Sperren wirken sofort, auch in laufenden Sitzungen.
 - Einladung per E-Mail (Link 7 Tage), „Passwort vergessen“ (Link 2 Stunden, Antwort verrät nicht, ob es das Konto gibt).
 - Das gemeinsame Passwort bleibt als Administrator-Zugang (Notfall) gültig; Abschalten je Mandant kommt mit Schritt 5.
+- Hinweis: Neue Tabellen bekommen in diesem Projekt keine Standardrechte – `service_role` explizit freigeben (Migration `20261226b`). Datenbankfehler bei Konten/Verknüpfungen führen jetzt zu einem Serverfehler statt still als „abgemeldet“/„keine Verknüpfung“ durchzugehen.

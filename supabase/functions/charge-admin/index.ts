@@ -187,7 +187,8 @@ export async function handle(req: Request): Promise<Response> {
       // persönliches Konto: E-Mail ist plattformweit eindeutig, der Mandant ergibt sich daraus
       if (limited(`login:${ip}`, 10)) return json({ error: "Zu viele Anmeldeversuche – bitte später erneut." }, 429);
       const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
-      const { data: u } = await db.from("charge_admin_users").select("*").eq("email", email).maybeSingle();
+      const { data: u, error: uErr } = await db.from("charge_admin_users").select("*").eq("email", email).maybeSingle();
+      if (uErr) throw new Error(uErr.message); // Datenbankfehler → 500, nicht „Passwort falsch“
       const okPw = await verifyPassword(b.password, u?.pw_hash);
       if (!u || !okPw || u.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
       const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", u.tenant_id).maybeSingle();
@@ -199,7 +200,8 @@ export async function handle(req: Request): Promise<Response> {
       // Antwort immer gleich – verrät nicht, ob es das Konto gibt
       if (limited(`reset:${ip}`, 5)) return json({ error: "Zu viele Anfragen – bitte später erneut." }, 429);
       const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
-      const { data: u } = EMAIL_RE.test(email) ? await db.from("charge_admin_users").select("id,tenant_id,email,active").eq("email", email).maybeSingle() : { data: null };
+      const { data: u, error: uErr } = EMAIL_RE.test(email) ? await db.from("charge_admin_users").select("id,tenant_id,email,active").eq("email", email).maybeSingle() : { data: null, error: null };
+      if (uErr) throw new Error(uErr.message);
       if (u && u.active !== false) {
         const c = await newCode();
         await db.from("charge_admin_users").update({ invite_hash: c.hash, invite_expires: new Date(Date.now() + 2 * 36e5).toISOString() }).eq("id", u.id);
@@ -215,7 +217,8 @@ export async function handle(req: Request): Promise<Response> {
       const pw = String(b.password || "");
       if (!/^[0-9a-f]{48}$/.test(code)) return json({ error: "Link ungültig oder abgelaufen" }, 400);
       if (pw.length < 10) return json({ error: "Passwort: mindestens 10 Zeichen" }, 400);
-      const { data: u } = await db.from("charge_admin_users").select("*").eq("invite_hash", await codeHash(code)).maybeSingle();
+      const { data: u, error: uErr } = await db.from("charge_admin_users").select("*").eq("invite_hash", await codeHash(code)).maybeSingle();
+      if (uErr) throw new Error(uErr.message);
       if (!u || !u.invite_expires || Date.parse(u.invite_expires) < Date.now() || u.active === false) return json({ error: "Link ungültig oder abgelaufen" }, 400);
       await db.from("charge_admin_users").update({ pw_hash: await hashPassword(pw), invite_hash: null, invite_expires: null, last_login_at: new Date().toISOString(),
         updated_at: new Date().toISOString() }).eq("id", u.id);
