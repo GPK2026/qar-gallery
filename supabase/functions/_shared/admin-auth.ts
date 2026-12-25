@@ -24,9 +24,9 @@ export async function adminContext(db: any, p: any): Promise<AdminCtx | null> {
   if (!p.u) return { role: "admin", user: null };
   if (typeof p.u !== "string" || !UUID_RE.test(p.u)) return null;
   const tenant = typeof p.t === "string" ? p.t : "hc";
-  const { data, error } = await db.from("charge_admin_users").select("id,tenant_id,name,email,role,active").eq("id", p.u).maybeSingle();
+  const { data, error } = await db.from("charge_admin_users").select("id,tenant_id,name,email,role,active,approval").eq("id", p.u).maybeSingle();
   if (error) throw new Error("charge_admin_users: " + error.message); // Datenbankfehler nicht als „abgemeldet“ tarnen
-  if (!data || data.active === false || data.tenant_id !== tenant || !ROLES[data.role]) return null;
+  if (!data || data.active === false || (data.approval && data.approval !== "ok") || data.tenant_id !== tenant || !ROLES[data.role]) return null;
   return { role: data.role, user: { id: data.id, name: data.name, email: data.email, role: data.role } };
 }
 

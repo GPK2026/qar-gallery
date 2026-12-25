@@ -249,6 +249,10 @@ async function cleanupOldTestData() {
     r.data && r.data.ok === true ? ok("Dashboard: „Passwort vergessen“ antwortet neutral") : bad("Dashboard: „Passwort vergessen“ antwortet neutral", r.error || "unerwartete Antwort");
     const p = await fn("charge-admin", { action: "pw_set", code: "0".repeat(48), password: "irgendwas-langes" });
     p.status === 400 ? ok("Dashboard: ungültiger Einladungslink abgelehnt") : bad("Dashboard: ungültiger Einladungslink abgelehnt", p.error || "unerwartete Antwort");
+    const v = await fn("charge-admin", { action: "verify_email", code: "0".repeat(48) });
+    v.status === 400 ? ok("Dashboard: ungültiger Bestätigungslink abgelehnt") : bad("Dashboard: ungültiger Bestätigungslink abgelehnt", v.error || "unerwartete Antwort");
+    const g = await fn("charge-admin", { action: "register", email: "healthcheck@qar.invalid", name: "Health Check", password: "irgendwas-langes" });
+    g.status === 400 ? ok("Dashboard: Registrierung ohne Freischaltung abgelehnt") : bad("Dashboard: Registrierung ohne Freischaltung abgelehnt", g.error || "unerwartete Antwort");
   }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──

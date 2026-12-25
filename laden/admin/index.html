@@ -567,16 +567,47 @@ function pkSites(){ const d=PK.data, box=$("#pkSites"); if(!box) return;
 function loginView(){
   const code=(location.hash.match(/setpw=([0-9a-f]{48})/)||[])[1];
   if(code) return setPwView(code);
+  const vcode=(location.hash.match(/verify=([0-9a-f]{48})/)||[])[1];
+  if(vcode) return verifyView(vcode);
+  const join=(location.hash.match(/join=([a-z0-9-]{2,31})/)||[])[1];
+  if(join) return registerView(join);
   main.innerHTML=`<div class="card login"><h1>Anmelden</h1><p class="sub">Betreiber-Dashboard für Projekte, Charger und Ladepunkte.</p>
   <form id="lf"><label>E-Mail</label><input type="email" id="em" autocomplete="username" placeholder="name@firma.de" autofocus>
   <label style="margin-top:10px">Passwort</label><input type="password" id="pw" autocomplete="current-password">
   <button class="btn" style="width:100%;margin-top:12px">Anmelden</button></form>
-  <div class="row" style="margin-top:10px;font-size:13px"><a href="#" id="fg">Passwort vergessen?</a><div class="sp"></div><span class="muted">Gemeinsamer Zugang: E-Mail leer lassen</span></div></div>`;
+  <div class="row" style="margin-top:10px;font-size:13px"><a href="#" id="fg">Passwort vergessen?</a><div class="sp"></div><a href="#" id="rg">Zugang beantragen</a></div>
+  <p class="muted" style="font-size:12px;margin:8px 0 0">Gemeinsamer Zugang: E-Mail leer lassen.</p></div>`;
+  $("#rg").onclick=e=>{ e.preventDefault(); registerView(""); };
   $("#lf").onsubmit=async e=>{ e.preventDefault(); const em=$("#em").value.trim();
     try{ const r=await api("login",em?{email:em,password:$("#pw").value}:{password:$("#pw").value}); token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} start(); }
     catch(err){ toast(err.message,true); } };
   $("#fg").onclick=async e=>{ e.preventDefault(); const em=$("#em").value.trim()||prompt("E-Mail Ihres Kontos:"); if(!em) return;
     try{ await api("pw_reset_request",{email:em}); toast("Falls es ein Konto gibt, ist ein Link unterwegs (2 Std. gültig)."); }catch(err){ toast(err.message,true); } };
+}
+// Mitarbeiter beantragen selbst einen Zugang: Bestätigung per E-Mail, dann Freigabe durch einen Administrator
+async function registerView(tenant){
+  let info={enabled:false}; if(tenant){ try{ info=await api("signup_info",{tenant}); }catch(e){} }
+  if(tenant&&!info.enabled){ main.innerHTML=`<div class="card login"><h1>Registrierung</h1><p class="sub">Für diesen Link ist keine Registrierung freigeschaltet. Bitte wenden Sie sich an einen Administrator Ihres Unternehmens.</p><a href="#" id="bk">‹ Zur Anmeldung</a></div>`; $("#bk").onclick=e=>{ e.preventDefault(); history.replaceState(null,"",location.pathname); loginView(); }; return; }
+  main.innerHTML=`<div class="card login"><h1>Zugang beantragen</h1><p class="sub">${info.enabled?`Für das Dashboard von <b>${esc(info.name)}</b>.`:"Mit Ihrer Firmen-E-Mail-Adresse."} Nach der Bestätigung Ihrer E-Mail gibt ein Administrator den Zugang frei.</p>
+  <form id="rf"><label>Name</label><input id="rN" autocomplete="name" required>
+  <label style="margin-top:10px">E-Mail</label><input type="email" id="rE" autocomplete="username" required placeholder="name@firma.de">
+  <label style="margin-top:10px">Passwort (mind. 10 Zeichen)</label><input type="password" id="rP" autocomplete="new-password" required>
+  <label style="margin-top:10px">Nachricht an den Administrator <span class="muted">(optional)</span></label><input id="rM" maxlength="300" placeholder="z. B. Abteilung, Aufgabe">
+  <button class="btn" style="width:100%;margin-top:12px">Registrieren</button></form>
+  <a href="#" id="bk" style="display:inline-block;margin-top:10px;font-size:13px">‹ Zur Anmeldung</a></div>`;
+  $("#bk").onclick=e=>{ e.preventDefault(); history.replaceState(null,"",location.pathname); loginView(); };
+  $("#rf").onsubmit=async e=>{ e.preventDefault();
+    try{ const r=await api("register",{tenant:tenant||undefined,name:$("#rN").value,email:$("#rE").value,password:$("#rP").value,note:$("#rM").value});
+      main.innerHTML=`<div class="card login"><h1>📧 E-Mail bestätigen</h1><p class="sub">${esc(r.message||"Bitte bestätigen Sie Ihre E-Mail-Adresse über den Link in der Mail.")}</p></div>`; }
+    catch(err){ toast(err.message,true); } };
+}
+async function verifyView(code){
+  main.innerHTML=`<div class="card login"><h1>E-Mail bestätigen</h1><p class="sub">Einen Moment …</p></div>`;
+  try{ const r=await api("verify_email",{code}); history.replaceState(null,"",location.pathname);
+    if(r.approved&&r.token){ token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} toast("E-Mail bestätigt – willkommen ✓"); return start(); }
+    main.innerHTML=`<div class="card login"><h1>✅ E-Mail bestätigt</h1><p class="sub">${esc(r.message||"Ein Administrator prüft Ihren Zugang.")}</p><a href="#" id="bk">‹ Zur Anmeldung</a></div>`; }
+  catch(err){ main.innerHTML=`<div class="card login"><h1>Link ungültig</h1><p class="sub">${esc(err.message)}</p><a href="#" id="bk">‹ Zur Anmeldung</a></div>`; history.replaceState(null,"",location.pathname); }
+  $("#bk").onclick=e=>{ e.preventDefault(); loginView(); };
 }
 function setPwView(code){
   main.innerHTML=`<div class="card login"><h1>Passwort festlegen</h1><p class="sub">Mindestens 10 Zeichen. Danach sind Sie direkt angemeldet.</p>
@@ -2575,6 +2606,9 @@ async function settingsView(){
       <div><label>E-Mail</label><input type="email" id="uE" required placeholder="name@firma.de"></div><div><label>Name</label><input id="uN" placeholder="optional"></div>
       <div><label>Rolle</label><select id="uR">${Object.entries(roles).map(([k,l])=>`<option value="${k}" ${k==="dispo"?"selected":""}>${esc(l)}</option>`).join("")}</select></div>
       <button class="btn">Einladen</button></form></div>
+  <div class="card" style="max-width:720px;margin-top:14px"><h2>Zugang beantragen (Selbst-Registrierung)</h2>
+    <p class="muted" style="margin:6px 0 10px">Mitarbeiter registrieren sich selbst und bestätigen ihre E-Mail. Danach geben Sie den Zugang mit Rolle frei. Bei hinterlegter Firmen-Domain gibt es automatisch „Nur lesen“.</p>
+    <div id="suBox" class="muted">Lade …</div></div>
   <div class="card" style="max-width:460px;margin-top:14px"><h2>Gemeinsames Passwort</h2><p class="muted" style="margin:0 0 8px">Zugang ohne E-Mail mit Administrator-Rechten. Mit persönlichen Konten wird er nur noch als Notfall-Zugang gebraucht.</p>
     <label>Aktuelles Passwort</label><input type="password" id="o" autocomplete="current-password">
     <label style="margin-top:10px">Neues Passwort (mind. 10 Zeichen)</label><input type="password" id="n" autocomplete="new-password">
@@ -2583,7 +2617,17 @@ async function settingsView(){
   if(!isAdm) return;
   $("#sp").onclick=async()=>{ try{ await api("set_password",{old:$("#o").value,new:$("#n").value}); toast("Passwort geändert ✓"); $("#o").value=$("#n").value=""; }catch(e){ toast(e.message,true); } };
   $("#uNew").onsubmit=async e=>{ e.preventDefault(); try{ const r=await api("user_save",{user:{email:$("#uE").value,name:$("#uN").value,role:$("#uR").value}}); toast(r.mailed?"Einladung verschickt ✓":"Angelegt – Mail konnte nicht verschickt werden, bitte „Einladung erneut“",!r.mailed); $("#uE").value=$("#uN").value=""; usersLoad(roles); }catch(err){ toast(err.message,true); } };
-  usersLoad(roles);
+  usersLoad(roles); signupLoad();
+}
+async function signupLoad(){ const box=$("#suBox"); if(!box) return; let c;
+  try{ c=await api("signup_get"); }catch(e){ box.textContent=e.message; return; }
+  box.classList.remove("muted");
+  box.innerHTML=`<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="suOn" ${c.enabled?"checked":""} style="width:auto"> Zugang beantragen erlauben</label>
+    <label style="margin-top:10px">Firmen-Domains für automatische Freigabe (Nur lesen) <span class="muted">– optional, z. B. firma.de</span></label><input id="suD" value="${esc((c.domains||[]).join(", "))}" placeholder="firma.de, firma-gruppe.com">
+    <label style="margin-top:10px">Registrierungs-Link für Ihre Mitarbeiter</label><div class="row" style="gap:6px"><input id="suL" value="${esc(c.link)}" readonly style="flex:1"><button class="btn ghost sm" id="suC" type="button">Kopieren</button></div>
+    <button class="btn" style="margin-top:12px" id="suS">Speichern</button>`;
+  $("#suC").onclick=async()=>{ try{ await navigator.clipboard.writeText($("#suL").value); toast("Link kopiert ✓"); }catch(e){ $("#suL").select(); } };
+  $("#suS").onclick=async()=>{ try{ const r=await api("signup_save",{enabled:$("#suOn").checked,domains:$("#suD").value}); toast(r.enabled?"Registrierung eingeschaltet ✓":"Registrierung ausgeschaltet"); signupLoad(); }catch(e){ toast(e.message,true); } };
 }
 async function usersLoad(roles){ const box=$("#uList"); if(!box) return; let L;
   try{ L=(await api("users_list")).users; }catch(e){ box.textContent=e.message; return; }
@@ -2592,18 +2636,23 @@ async function usersLoad(roles){ const box=$("#uList"); if(!box) return; let L;
   box.innerHTML=`<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th style="text-align:left">Benutzer</th><th style="text-align:left">Rolle</th><th style="text-align:left">Status</th><th style="text-align:left">Zuletzt</th><th></th></tr></thead><tbody>${L.map(u=>`<tr data-id="${esc(u.id)}">
     <td><b>${esc(u.name||"–")}</b><br><span class="muted">${esc(u.email)}</span></td>
     <td><select class="u-role" style="min-width:140px" ${u.id===self?"disabled":""}>${Object.entries(roles).map(([k,l])=>`<option value="${k}" ${k===u.role?"selected":""}>${esc(l)}</option>`).join("")}</select></td>
-    <td>${!u.active?`<span class="badge off">gesperrt</span>`:u.has_password?`<span class="badge">aktiv</span>`:u.invite_open?`<span class="badge amber">eingeladen</span>`:`<span class="badge warn">Einladung abgelaufen</span>`}</td>
+    <td>${u.approval==="pending"?(u.email_verified?`<span class="badge warn">wartet auf Freigabe</span>`:`<span class="badge off">E-Mail unbestätigt</span>`)+(u.signup_note?`<div class="muted" style="font-size:12px;margin-top:3px">„${esc(u.signup_note)}“</div>`:""):!u.active?`<span class="badge off">gesperrt</span>`:u.has_password?`<span class="badge">aktiv</span>`:u.invite_open?`<span class="badge amber">eingeladen</span>`:`<span class="badge warn">Einladung abgelaufen</span>`}</td>
     <td class="muted">${when(u.last_login_at)}</td>
-    <td style="white-space:nowrap">${u.id===self?`<span class="muted">(Sie)</span>`:`${u.active?`<button class="btn ghost sm u-inv">${u.has_password?"Neues Passwort":"Einladung erneut"}</button> `:""}<button class="btn ghost sm u-act">${u.active?"Sperren":"Entsperren"}</button> <button class="btn ghost sm u-del" title="Löschen">🗑</button>`}</td></tr>`).join("")}</tbody></table></div>`;
+    <td style="white-space:nowrap">${u.approval==="pending"?`${u.email_verified?`<button class="btn sm u-ok">Freigeben</button> `:""}<button class="btn ghost sm u-no">Ablehnen</button>`:u.id===self?`<span class="muted">(Sie)</span>`:`${u.active?`<button class="btn ghost sm u-inv">${u.has_password?"Neues Passwort":"Einladung erneut"}</button> `:""}<button class="btn ghost sm u-act">${u.active?"Sperren":"Entsperren"}</button> <button class="btn ghost sm u-del" title="Löschen">🗑</button>`}</td></tr>`).join("")}</tbody></table></div>`;
   box.querySelectorAll("tr[data-id]").forEach(tr=>{ const u=L.find(x=>x.id===tr.dataset.id), q=c=>tr.querySelector(c);
     const save=async(patch,msg)=>{ try{ await api("user_save",{user:{id:u.id,name:u.name,role:u.role,active:u.active,...patch}}); toast(msg); usersLoad(roles); }catch(e){ toast(e.message,true); usersLoad(roles); } };
+    if(u.approval==="pending"){
+      q(".u-role").onchange=()=>{}; // Rolle wird mit „Freigeben“ übernommen
+      if(q(".u-ok")) q(".u-ok").onclick=async()=>{ try{ await api("user_approve",{id:u.id,approve:true,role:q(".u-role").value}); toast("Freigegeben ✓ – Mail ist unterwegs"); usersLoad(roles); }catch(e){ toast(e.message,true); } };
+      q(".u-no").onclick=async()=>{ const note=prompt(`Anfrage von ${u.email} ablehnen? Optional ein Hinweis für die Mail:`,""); if(note===null) return; try{ await api("user_approve",{id:u.id,approve:false,note}); toast("Abgelehnt"); usersLoad(roles); }catch(e){ toast(e.message,true); } };
+      return; }
     q(".u-role").onchange=e=>save({role:e.target.value},"Rolle geändert ✓ – gilt sofort");
     if(q(".u-act")) q(".u-act").onclick=()=>{ if(u.active&&!confirm(`${u.email} sperren? Laufende Sitzungen enden sofort.`)) return; save({active:!u.active},u.active?"Gesperrt":"Entsperrt"); };
     if(q(".u-inv")) q(".u-inv").onclick=async()=>{ try{ const r=await api("user_invite",{id:u.id}); toast(r.mailed?"Link verschickt ✓":"Mail konnte nicht verschickt werden",!r.mailed); usersLoad(roles); }catch(e){ toast(e.message,true); } };
     if(q(".u-del")) q(".u-del").onclick=async()=>{ if(!confirm(`Konto ${u.email} endgültig löschen?`)) return; try{ await api("user_delete",{id:u.id}); toast("Gelöscht"); usersLoad(roles); }catch(e){ toast(e.message,true); } };
   }); }
 
-if(token && !/setpw=/.test(location.hash)) start(); else loginView();
+if(token && !/(setpw|verify|join)=/.test(location.hash)) start(); else loginView();
 
 /* Passwortfelder: Auge zum Ein-/Ausblenden */
 function eyeify(root){ (root||document).querySelectorAll('input[type="password"]:not([data-eye])').forEach(inp=>{ inp.dataset.eye="1";

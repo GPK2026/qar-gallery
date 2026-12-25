@@ -155,8 +155,42 @@ const codeMail = (brand: string, title: string, text: string, link: string, vali
   <p><a href="${esc(link)}" style="display:inline-block;background:#F08C00;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Passwort festlegen ›</a></p>
   <p style="color:#666;font-size:12px">Der Link ist ${esc(valid)} gültig und kann nur einmal verwendet werden. Falls Sie das nicht angefordert haben, ignorieren Sie diese E-Mail.</p></div></div>`;
 const userOut = (u: any) => ({ id: u.id, email: u.email, name: u.name, role: u.role, role_label: ROLES[u.role] || u.role, active: u.active !== false,
-  has_password: !!u.pw_hash, invite_open: !!u.invite_hash && !!u.invite_expires && Date.parse(u.invite_expires) > Date.now(),
+  has_password: !!u.pw_hash, invite_open: u.approval !== "pending" && !!u.invite_hash && !!u.invite_expires && Date.parse(u.invite_expires) > Date.now(),
+  approval: u.approval || "ok", email_verified: !!u.email_verified_at, signup_note: u.signup_note || null,
   created_at: u.created_at, last_login_at: u.last_login_at });
+
+// ── Selbst-Registrierung von Mitarbeitern (je Mandant ein-/ausschaltbar) ──
+// Freemail-Domains taugen nicht als „Firmen-Domain“ für automatische Freigabe
+const FREEMAIL = new Set(["gmail.com", "googlemail.com", "gmx.de", "gmx.net", "web.de", "t-online.de", "yahoo.com", "yahoo.de", "outlook.com", "outlook.de",
+  "hotmail.com", "hotmail.de", "live.com", "live.de", "icloud.com", "me.com", "aol.com", "freenet.de", "mail.de", "posteo.de", "proton.me", "protonmail.com"]);
+const DOMAIN_RE = /^(?=.{3,100}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+async function signupCfg(db: any, tenant: string) {
+  const { data } = await db.from("charge_support_config").select("key,value").eq("tenant_id", tenant).in("key", ["ADMIN_SIGNUP", "ADMIN_SIGNUP_DOMAINS"]);
+  const v = (k: string) => (data || []).find((r: any) => r.key === k)?.value || "";
+  return { enabled: v("ADMIN_SIGNUP") === "on", domains: v("ADMIN_SIGNUP_DOMAINS").split(",").map((x: string) => x.trim().toLowerCase()).filter((x: string) => DOMAIN_RE.test(x)) };
+}
+async function setCfg(db: any, tenant: string, key: string, value: string) {
+  const { data: ex } = await db.from("charge_support_config").select("key").eq("tenant_id", tenant).eq("key", key).maybeSingle();
+  const { error } = ex
+    ? await db.from("charge_support_config").update({ value, updated_at: new Date().toISOString() }).eq("tenant_id", tenant).eq("key", key)
+    : await db.from("charge_support_config").insert({ tenant_id: tenant, key, value, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+}
+const tenantBrand = async (db: any, tenant: string) => ((await db.from("charge_tenants").select("brand").eq("id", tenant).maybeSingle()).data?.brand?.name) || "HAPPY CHARGING";
+const simpleMail = (brand: string, title: string, body: string, link?: string, label?: string) =>
+  `<div style="font-family:Arial,sans-serif;max-width:560px;padding:20px"><div style="font-size:20px;font-weight:bold;margin-bottom:12px"><span style="color:#F08C00">⚡</span> ${esc(brand)} <span style="font-weight:normal">Dashboard</span></div>
+  <div style="background:#fff;border:1px solid #e1e6e3;border-radius:12px;padding:18px;font-size:14px;line-height:1.55"><b>${esc(title)}</b><p>${body}</p>
+  ${link ? `<p><a href="${esc(link)}" style="display:inline-block;background:#F08C00;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">${esc(label || "Öffnen")} ›</a></p>` : ""}</div></div>`;
+// Administratoren des Mandanten (sonst die Benachrichtigungsadresse) über eine neue Anfrage informieren
+async function notifyAdmins(db: any, tenant: string, subject: string, html: string) {
+  const { data: adm } = await db.from("charge_admin_users").select("email").eq("tenant_id", tenant).eq("role", "admin").eq("active", true).eq("approval", "ok");
+  let to = (adm || []).map((a: any) => a.email).filter(Boolean);
+  if (!to.length) {
+    const { data: n } = await db.from("charge_support_config").select("value").eq("tenant_id", tenant).eq("key", "NOTIFY_EMAIL").maybeSingle();
+    to = n?.value ? [n.value] : [];
+  }
+  for (const t of to.slice(0, 10)) await plainMail(db, tenant, t, subject, html);
+}
 
 export async function handle(req: Request): Promise<Response> {
   const origin = req.headers.get("origin");
@@ -191,6 +225,8 @@ export async function handle(req: Request): Promise<Response> {
       if (uErr) throw new Error(uErr.message); // Datenbankfehler → 500, nicht „Passwort falsch“
       const okPw = await verifyPassword(b.password, u?.pw_hash);
       if (!u || !okPw || u.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
+      if (u.approval === "pending")
+        return json({ error: u.email_verified_at ? "Ihr Konto wartet noch auf die Freigabe durch einen Administrator." : "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse (Link in der Mail).", pending: true }, 403);
       const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", u.tenant_id).maybeSingle();
       if (!tn || tn.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
       await db.from("charge_admin_users").update({ last_login_at: new Date().toISOString() }).eq("id", u.id);
@@ -200,9 +236,9 @@ export async function handle(req: Request): Promise<Response> {
       // Antwort immer gleich – verrät nicht, ob es das Konto gibt
       if (limited(`reset:${ip}`, 5)) return json({ error: "Zu viele Anfragen – bitte später erneut." }, 429);
       const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
-      const { data: u, error: uErr } = EMAIL_RE.test(email) ? await db.from("charge_admin_users").select("id,tenant_id,email,active").eq("email", email).maybeSingle() : { data: null, error: null };
+      const { data: u, error: uErr } = EMAIL_RE.test(email) ? await db.from("charge_admin_users").select("id,tenant_id,email,active,approval").eq("email", email).maybeSingle() : { data: null, error: null };
       if (uErr) throw new Error(uErr.message);
-      if (u && u.active !== false) {
+      if (u && u.active !== false && (u.approval || "ok") === "ok") {
         const c = await newCode();
         await db.from("charge_admin_users").update({ invite_hash: c.hash, invite_expires: new Date(Date.now() + 2 * 36e5).toISOString() }).eq("id", u.id);
         const brand = ((await db.from("charge_tenants").select("brand").eq("id", u.tenant_id).maybeSingle()).data?.brand?.name) || "HAPPY CHARGING";
@@ -219,11 +255,86 @@ export async function handle(req: Request): Promise<Response> {
       if (pw.length < 10) return json({ error: "Passwort: mindestens 10 Zeichen" }, 400);
       const { data: u, error: uErr } = await db.from("charge_admin_users").select("*").eq("invite_hash", await codeHash(code)).maybeSingle();
       if (uErr) throw new Error(uErr.message);
-      if (!u || !u.invite_expires || Date.parse(u.invite_expires) < Date.now() || u.active === false) return json({ error: "Link ungültig oder abgelaufen" }, 400);
+      if (!u || !u.invite_expires || Date.parse(u.invite_expires) < Date.now() || u.active === false || (u.approval || "ok") !== "ok")
+        return json({ error: "Link ungültig oder abgelaufen" }, 400);
       await db.from("charge_admin_users").update({ pw_hash: await hashPassword(pw), invite_hash: null, invite_expires: null, last_login_at: new Date().toISOString(),
+        email_verified_at: u.email_verified_at || new Date().toISOString(),
         updated_at: new Date().toISOString() }).eq("id", u.id);
       return json({ ok: true, token: await issueToken(u.tenant_id, u.id), tenant: u.tenant_id, role: u.role, name: u.name });
     }
+    // ── Selbst-Registrierung ──────────────────────────────────────────
+    if (action === "signup_info") {
+      // Registrierungsseite: Name des Betreibers nur zeigen, wenn die Registrierung dort an ist
+      const t = typeof b.tenant === "string" && TENANT_RE.test(b.tenant) ? b.tenant : "";
+      const { data: tn } = t ? await db.from("charge_tenants").select("id,name,brand,active").eq("id", t).maybeSingle() : { data: null };
+      if (!tn || tn.active === false || !(await signupCfg(db, t)).enabled) return json({ enabled: false });
+      return json({ enabled: true, tenant: t, name: tn.brand?.name || tn.name || t });
+    }
+    if (action === "register") {
+      if (limited(`register:${ip}`, 5)) return json({ error: "Zu viele Registrierungen – bitte später erneut." }, 429);
+      const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+      const pw = String(b.password || "");
+      const name = str(b.name, 120);
+      if (!EMAIL_RE.test(email)) return json({ error: "Bitte eine gültige E-Mail angeben" }, 400);
+      if (!name) return json({ error: "Bitte Ihren Namen angeben" }, 400);
+      if (pw.length < 10) return json({ error: "Passwort: mindestens 10 Zeichen" }, 400);
+      const domain = email.split("@")[1];
+      // Mandant: aus dem Registrierungs-Link, sonst über die Firmen-Domain
+      let tenant = typeof b.tenant === "string" && TENANT_RE.test(b.tenant) ? b.tenant : "";
+      let cfgT = tenant ? await signupCfg(db, tenant) : null;
+      if (!tenant) {
+        const { data: rows } = await db.from("charge_support_config").select("tenant_id,value").eq("key", "ADMIN_SIGNUP_DOMAINS");
+        const hit = (rows || []).filter((r: any) => String(r.value || "").toLowerCase().split(",").map((x: string) => x.trim()).includes(domain));
+        if (hit.length === 1) { tenant = hit[0].tenant_id; cfgT = await signupCfg(db, tenant); }
+      }
+      const { data: tn } = tenant ? await db.from("charge_tenants").select("id,active").eq("id", tenant).maybeSingle() : { data: null };
+      if (!tenant || !tn || tn.active === false || !cfgT?.enabled)
+        return json({ error: "Für diese Adresse ist keine Registrierung freigeschaltet. Bitte den Registrierungs-Link Ihres Unternehmens verwenden oder einen Administrator um eine Einladung bitten." }, 400);
+      const brand = await tenantBrand(db, tenant);
+      const done = { ok: true, message: "Fast geschafft: Bitte bestätigen Sie Ihre E-Mail-Adresse über den Link, den wir Ihnen geschickt haben (24 Std. gültig)." };
+      const { data: ex, error: exErr } = await db.from("charge_admin_users").select("*").eq("email", email).maybeSingle();
+      if (exErr) throw new Error(exErr.message);
+      if (ex && !(ex.approval === "pending" && !ex.email_verified_at && ex.tenant_id === tenant)) {
+        // Konto gibt es schon: gleiche Antwort, Hinweis nur an die Adresse selbst
+        await plainMail(db, ex.tenant_id, email, "Ihr Dashboard-Konto", simpleMail(brand, "Sie haben bereits ein Konto",
+          "Jemand hat versucht, mit Ihrer E-Mail-Adresse ein neues Konto anzulegen. Sie haben bereits eines – falls Sie Ihr Passwort nicht mehr wissen, nutzen Sie „Passwort vergessen“.", DASH_URL, "Zur Anmeldung"));
+        return json(done);
+      }
+      const c = await newCode();
+      const row = { tenant_id: tenant, email, name, role: "viewer", active: true, approval: "pending", pw_hash: await hashPassword(pw), email_verified_at: null,
+        invite_hash: c.hash, invite_expires: new Date(Date.now() + 24 * 36e5).toISOString(), signup_note: str(b.note, 300), updated_at: new Date().toISOString() };
+      const { error } = ex ? await db.from("charge_admin_users").update(row).eq("id", ex.id) : await db.from("charge_admin_users").insert(row);
+      if (error) throw new Error(error.message);
+      await plainMail(db, tenant, email, "Bitte bestätigen Sie Ihre E-Mail-Adresse", simpleMail(brand, `Willkommen, ${name}!`,
+        `Bitte bestätigen Sie Ihre E-Mail-Adresse für den Zugang zum ${esc(brand)} Dashboard. Danach ${cfgT.domains.includes(domain) ? "können Sie sich direkt anmelden" : "gibt ein Administrator Ihren Zugang frei – Sie erhalten eine E-Mail"}. Der Link ist 24 Stunden gültig.`,
+        `${DASH_URL}#verify=${c.code}`, "E-Mail bestätigen"));
+      return json(done);
+    }
+    if (action === "verify_email") {
+      if (limited(`verify:${ip}`, 20)) return json({ error: "Zu viele Versuche – bitte später erneut." }, 429);
+      const code = String(b.code || "");
+      if (!/^[0-9a-f]{48}$/.test(code)) return json({ error: "Link ungültig oder abgelaufen" }, 400);
+      const { data: u, error: uErr } = await db.from("charge_admin_users").select("*").eq("invite_hash", await codeHash(code)).maybeSingle();
+      if (uErr) throw new Error(uErr.message);
+      if (!u || u.approval !== "pending" || u.email_verified_at || !u.invite_expires || Date.parse(u.invite_expires) < Date.now())
+        return json({ error: "Link ungültig oder abgelaufen" }, 400);
+      const cfgT = await signupCfg(db, u.tenant_id);
+      const auto = cfgT.enabled && cfgT.domains.includes(u.email.split("@")[1]);
+      const now = new Date().toISOString();
+      await db.from("charge_admin_users").update({ email_verified_at: now, invite_hash: null, invite_expires: null, updated_at: now,
+        ...(auto ? { approval: "ok", role: "viewer", approved_at: now } : {}) }).eq("id", u.id);
+      const brand = await tenantBrand(db, u.tenant_id);
+      if (auto) {
+        await notifyAdmins(db, u.tenant_id, `Neuer Benutzer: ${u.name || u.email}`, simpleMail(brand, "Neuer Benutzer (Firmen-Domain)",
+          `<b>${esc(u.name || "")}</b> (${esc(u.email)}) hat sich registriert und wurde über die Firmen-Domain automatisch mit der Rolle <b>Nur lesen</b> freigegeben. Rolle ändern oder sperren unter Einstellungen › Benutzer.`, DASH_URL, "Zum Dashboard"));
+        await db.from("charge_admin_users").update({ last_login_at: now }).eq("id", u.id);
+        return json({ ok: true, approved: true, token: await issueToken(u.tenant_id, u.id), tenant: u.tenant_id, role: "viewer", name: u.name });
+      }
+      await notifyAdmins(db, u.tenant_id, `Zugangsanfrage: ${u.name || u.email}`, simpleMail(brand, "Neue Zugangsanfrage",
+        `<b>${esc(u.name || "")}</b> (${esc(u.email)}) möchte Zugang zum Dashboard.${u.signup_note ? `<br>Nachricht: ${esc(u.signup_note)}` : ""}<br><br>Bitte unter Einstellungen › Benutzer freigeben (mit Rolle) oder ablehnen.`, DASH_URL, "Anfrage prüfen"));
+      return json({ ok: true, approved: false, message: "Danke – Ihre E-Mail ist bestätigt. Ein Administrator prüft Ihren Zugang; Sie erhalten eine E-Mail, sobald er freigegeben ist." });
+    }
+
     if (action === "login") {
       const tenant = typeof b.tenant === "string" && TENANT_RE.test(b.tenant) ? b.tenant : DEFAULT_TENANT;
       if (limited(`login:${ip}`, 10)) return json({ error: "Zu viele Anmeldeversuche – bitte später erneut." }, 429);
@@ -669,14 +780,50 @@ export async function handle(req: Request): Promise<Response> {
       if (limited(`invite:${T}`, 50)) return json({ error: "Zu viele Einladungen – bitte später erneut." }, 429);
       const { data: ex } = await db.from("charge_admin_users").select("id").eq("email", email).maybeSingle();
       if (ex) return json({ error: "Für diese E-Mail gibt es schon ein Konto" }, 400);
-      const { data: u, error } = await db.from("charge_admin_users").insert({ tenant_id: T, email, name, role, active: true, created_by: ctx.user?.id || null }).select("*").single();
+      const { data: u, error } = await db.from("charge_admin_users").insert({ tenant_id: T, email, name, role, active: true, approval: "ok", created_by: ctx.user?.id || null }).select("*").single();
       if (error) throw new Error(error.message);
       const mailed = await sendInvite(u);
       return json({ ok: true, id: u.id, mailed });
     }
+    if (action === "user_approve") {
+      const { data: u } = await db.from("charge_admin_users").select("*").eq("id", String(b.id || "")).eq("tenant_id", T).maybeSingle();
+      if (!u || u.approval !== "pending") return json({ error: "Keine offene Anfrage" }, 404);
+      const brand = await brandName();
+      if (!b.approve) {
+        await db.from("charge_admin_users").delete().eq("id", u.id).eq("tenant_id", T);
+        if (u.email_verified_at) await plainMail(db, T, u.email, "Ihre Zugangsanfrage", simpleMail(brand, "Zugangsanfrage abgelehnt",
+          `Ihre Anfrage für das ${esc(brand)} Dashboard wurde nicht freigegeben.${str(b.note, 300) ? "<br>Hinweis: " + esc(str(b.note, 300)) : ""} Bei Fragen wenden Sie sich bitte an Ihren Ansprechpartner.`));
+        return json({ ok: true, removed: true });
+      }
+      if (!u.email_verified_at) return json({ error: "Die E-Mail-Adresse ist noch nicht bestätigt" }, 400);
+      const role = ROLES[b.role] ? b.role : "viewer";
+      const now = new Date().toISOString();
+      await db.from("charge_admin_users").update({ approval: "ok", role, approved_by: ctx.user?.id || null, approved_at: now, updated_at: now }).eq("id", u.id).eq("tenant_id", T);
+      await plainMail(db, T, u.email, "Ihr Zugang ist freigegeben", simpleMail(brand, "Zugang freigegeben",
+        `Ihr Zugang zum ${esc(brand)} Dashboard ist freigegeben (Rolle: <b>${esc(ROLES[role])}</b>). Sie können sich jetzt mit Ihrer E-Mail und Ihrem Passwort anmelden.`, DASH_URL, "Anmelden"));
+      return json({ ok: true });
+    }
+    if (action === "signup_get") {
+      const c = await signupCfg(db, T);
+      return json({ ...c, link: `${DASH_URL}#join=${T}` });
+    }
+    if (action === "signup_save") {
+      const domains = [...new Set((Array.isArray(b.domains) ? b.domains : String(b.domains || "").split(/[\s,;]+/))
+        .map((x: unknown) => String(x || "").trim().toLowerCase().replace(/^@/, "")).filter(Boolean))].slice(0, 20) as string[];
+      const bad = domains.filter((d) => !DOMAIN_RE.test(d) || FREEMAIL.has(d));
+      if (bad.length) return json({ error: `Nicht als Firmen-Domain geeignet: ${bad.join(", ")}` }, 400);
+      // Eine Domain darf nur zu einem Mandanten gehören (sonst wäre die Zuordnung mehrdeutig)
+      const { data: rows } = await db.from("charge_support_config").select("tenant_id,value").eq("key", "ADMIN_SIGNUP_DOMAINS").neq("tenant_id", T);
+      const taken = domains.filter((d) => (rows || []).some((r: any) => String(r.value || "").toLowerCase().split(",").map((x: string) => x.trim()).includes(d)));
+      if (taken.length) return json({ error: `Bereits einem anderen Betreiber zugeordnet: ${taken.join(", ")}` }, 400);
+      await setCfg(db, T, "ADMIN_SIGNUP", b.enabled ? "on" : "off");
+      await setCfg(db, T, "ADMIN_SIGNUP_DOMAINS", domains.join(","));
+      return json({ ok: true, ...(await signupCfg(db, T)), link: `${DASH_URL}#join=${T}` });
+    }
     if (action === "user_invite") {
       const { data: u } = await db.from("charge_admin_users").select("*").eq("id", String(b.id || "")).eq("tenant_id", T).maybeSingle();
       if (!u || u.active === false) return json({ error: "Benutzer nicht gefunden oder gesperrt" }, 404);
+      if (u.approval === "pending") return json({ error: "Offene Anfrage – bitte zuerst freigeben oder ablehnen" }, 400);
       if (limited(`invite:${T}`, 50)) return json({ error: "Zu viele Einladungen – bitte später erneut." }, 429);
       return json({ ok: true, mailed: await sendInvite(u, !!u.pw_hash) });
     }

@@ -60,3 +60,10 @@ Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
 - Einladung per E-Mail (Link 7 Tage), „Passwort vergessen“ (Link 2 Stunden, Antwort verrät nicht, ob es das Konto gibt).
 - Das gemeinsame Passwort bleibt als Administrator-Zugang (Notfall) gültig; Abschalten je Mandant kommt mit Schritt 5.
 - Hinweis: Neue Tabellen bekommen in diesem Projekt keine Standardrechte – `service_role` explizit freigeben (Migration `20261226b`). Datenbankfehler bei Konten/Verknüpfungen führen jetzt zu einem Serverfehler statt still als „abgemeldet“/„keine Verknüpfung“ durchzugehen.
+
+## Zugang beantragen (Schritt 3b, Mitarbeiter-Registrierung)
+- Je Mandant ein-/ausschaltbar (Standard: aus) unter Einstellungen › Zugang beantragen; Registrierungs-Link `…/laden/admin/#join=<mandant>`.
+- Optional Firmen-Domains (keine Freemail-Domains, jede Domain nur bei einem Mandanten): Registrierung dann auch ohne Link; nach E-Mail-Bestätigung automatisch „Nur lesen“.
+- Ablauf sonst: Registrieren → Bestätigungsmail (24 Std.) → Administratoren werden benachrichtigt → Freigabe mit Rolle oder Ablehnung (Mail an den Antragsteller).
+- Schutz: gleiche Antwort für bestehende Adressen (Inhaber wird informiert, Passwort bleibt), Bestätigungscode taugt nicht zum Passwort-Setzen, Ratenbegrenzung, offene Anfragen können sich nicht anmelden.
+- Migration `20261226c` (Spalten approval, email_verified_at, approved_by/at, signup_note).
