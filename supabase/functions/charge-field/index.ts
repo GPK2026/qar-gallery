@@ -1134,7 +1134,10 @@ rge_field_reports",
           c = String(e.pin || "");
         if (c) {
           if (!/^\d{4,8}$/.test(c)) return s({ error: "PIN: 4 bis 8 Ziffern" }, 400);
-          const { data: A } = await i.from("charge_field_staff").select("id,pin_hash");
+          // PINs sind plattformweit eindeutig (Anmeldung ohne Station sucht über alle Mandanten).
+          // Begrenzung je Mandant, damit fremde PINs nicht durch Ausprobieren ermittelt werden können.
+          if (be(`pinset:${TENANT}`, 30)) return s({ error: "Zu viele PIN-\xC4nderungen – bitte sp\xE4ter erneut." }, 429);
+          const { data: A } = await iRaw.from("charge_field_staff").select("id,pin_hash");
           for (const h of A || []) {
             if (h.id === e.id) continue;
             const [S, p] = String(h.pin_hash || "").split("$");
@@ -1634,7 +1637,10 @@ Bitte eine Service-Rolle w\xE4hlen (Kategorie aus Service & Technik, Partner, Li
           y = String(t.pin || "");
         if (y) {
           if (!/^\d{4,8}$/.test(y)) return s({ error: "PIN: 4 bis 8 Ziffern" }, 400);
-          const { data: A } = await i.from("charge_field_staff").select("id,pin_hash");
+          // PINs sind plattformweit eindeutig (Anmeldung ohne Station sucht über alle Mandanten).
+          // Begrenzung je Mandant, damit fremde PINs nicht durch Ausprobieren ermittelt werden können.
+          if (be(`pinset:${TENANT}`, 30)) return s({ error: "Zu viele PIN-\xC4nderungen – bitte sp\xE4ter erneut." }, 429);
+          const { data: A } = await iRaw.from("charge_field_staff").select("id,pin_hash");
           for (const h of A || []) {
             if (h.id === r?.id) continue;
             const [S, p] = String(h.pin_hash || "").split("$");

@@ -7,7 +7,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
-| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · Rest: globale Eindeutigkeits-Indizes entfernen, Techniker-PINs eindeutig |
+| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v18, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · globale Eindeutigkeit abgelöst + PINs plattformweit eindeutig (Auslieferung nach Freigabe) |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | offen |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
@@ -45,5 +45,6 @@ Alle Funktionen sind mandantenfähig (25.12.2026). Vor dem zweiten Mandanten noc
 - `charge-park`: Mandant aus Station, Partner-/Backend-Schlüssel (je Mandant) oder Dashboard-Token; Ladevorgangs-ID (`ext_id`) nur je Mandant eindeutig (Migration `20261225d`).
  Die globalen Eindeutigkeits-Indizes (Karte, Kunden-E-Mail,
 Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
-- Vor dem zweiten Mandanten: Techniker-PINs plattformweit eindeutig machen (Anmeldung ohne Station sucht mandantenübergreifend).
+- Techniker-PINs: `charge-field` prüft neue PINs plattformweit (Anmeldung ohne Station sucht mandantenübergreifend), PIN-Vergaben je Mandant begrenzt (30/Stunde), damit fremde PINs nicht ausprobiert werden können.
+- Eindeutigkeit: Migration `20261225e` entfernt die plattformweiten Regeln für Ladekarte, Kunden-E-Mail, Projekt-ID, Katalog und Telegram-Thema.
   Die Börse vergibt PINs bereits plattformweit eindeutig; ein Betrieb mit Zugängen bei mehreren Mandanten erhält eine gemeinsame PIN.

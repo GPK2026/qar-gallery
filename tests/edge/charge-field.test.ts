@@ -58,3 +58,13 @@ ok(sentTo.length > 0 && sentTo.every((x) => !x.includes("hc@example.com")), "t2-
 [s, d] = await call({ action: "defect_list", token: ADM_T2, status: "open" }); ok(s === 200 && (d.defects || []).length === 1, "t2 sieht den eigenen Mangel");
 
 [s, d] = await call({ action: "reminders" }); ok(s === 401, "Erinnerungen ohne Zeitplan-Schlüssel → 401");
+
+// PINs plattformweit eindeutig: t2 darf keine PIN vergeben, die ein hc-Mitarbeiter hat
+const nStaff = tables.charge_field_staff.length;
+[s, d] = await call({ action: "staff_save", token: ADM_T2, staff: { name: "Neu T2", role: "technik", pin: "1234" } });
+ok(s === 400 && /vergeben/.test(d.error || "") && tables.charge_field_staff.length === nStaff, "PIN eines anderen Mandanten wird abgelehnt");
+[s, d] = await call({ action: "staff_save", token: ADM_T2, staff: { name: "Neu T2", role: "technik", pin: "4711" } });
+ok(s === 200 && tables.charge_field_staff.at(-1)?.tenant_id === "t2", "freie PIN wird vergeben (bei t2)");
+let lim = 0;
+for (let k = 0; k < 35; k++) { const [st] = await call({ action: "staff_save", token: ADM_T2, staff: { name: "Probe", role: "technik", pin: String(9000 + k) } }); if (st === 429) lim++; }
+ok(lim > 0, "PIN-Vergaben je Mandant begrenzt (kein Ausprobieren fremder PINs)");
