@@ -7,7 +7,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | Schritt | Inhalt | Stand |
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
-| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14, 25.12.2026) · offen: `charge-field`, `charge-market`, `charge-support`, `charge-sim`, `charge-park` |
+| 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | 🔶 teilweise: Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15, 25.12.2026) · offen: `charge-field`, `charge-market`, `charge-sim`, `charge-park` |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | offen |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
@@ -33,6 +33,6 @@ können – wer nicht will, vergibt nur intern.
 - Eigene Domains je Mandant (CNAME) oder Unterpfade `qar.gallery/laden/<mandant>/`.
 
 ## Sicherheitsregel bis Schritt 2 komplett ist
-Keinen zweiten Mandanten anlegen: `charge-field`, `charge-market`, `charge-support`, `charge-sim` und
+Keinen zweiten Mandanten anlegen: `charge-field`, `charge-market`, `charge-sim` und
 `charge-park` filtern noch nicht nach Mandant. Die globalen Eindeutigkeits-Indizes (Karte, Kunden-E-Mail,
 Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
