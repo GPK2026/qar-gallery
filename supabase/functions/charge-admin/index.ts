@@ -1,0 +1,581 @@
+// ════════════════════════════════════════════════════════════════════════
+// SUPABASE EDGE FUNCTION — charge-admin: Betreiber-Dashboard der Lade-Plattform
+//
+// Lesbare Neufassung der bis v13 nur komprimiert vorliegenden Funktion –
+// gleiches Verhalten, zusätzlich mandantenfähig (Whitelabel, siehe
+// laden/WHITELABEL.md):
+//   • Das Sitzungs-Token trägt den Mandanten (Claim „t“). Alte Tokens ohne
+//     Mandant gelten für „hc“ (Happy Charging) – laufende Sitzungen bleiben gültig.
+//   • JEDE Abfrage filtert auf tenant_id, jeder neue Datensatz bekommt sie.
+//   • Datenbank-Funktionen (charge_admin_*, charge_cust_json) bekommen p_tenant.
+//   • Stations-IDs bleiben plattformweit eindeutig (QR-Aufkleber zeigen darauf).
+//
+// Simulation: Ein gültiges „sim“-Token (charge-sim) schaltet auf is_sim-Daten;
+// schreibende Aktionen sind dann gesperrt.
+//
+// Deployment: verify_jwt = false (eigene Anmeldung per Passwort + HMAC-Token).
+// ════════════════════════════════════════════════════════════════════════
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const ORIGINS = ["https://qar.gallery", "https://www.qar.gallery", "http://localhost:3000", "http://localhost:8765"];
+const TOKEN_TTL_MS = 12 * 36e5;
+const ID_RE = /^[A-Za-z0-9._-]{1,40}$/;
+const CONNECTOR_TYPES = ["CCS", "CHAdeMO", "MCS", "Typ 2", "Typ 2 (Kabel)", "Schuko", "Tesla"];
+const DEFAULT_TENANT = "hc";
+const TENANT_RE = /^[a-z0-9][a-z0-9-]{1,30}$/;
+
+// ── Rate-Limits (pro Instanz) ───────────────────────────────────────────
+const hits = new Map<string, number[]>();
+function limited(key: string, limit: number, windowMs = 36e5): boolean {
+  const now = Date.now();
+  const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  if (list.length >= limit) return true;
+  list.push(now);
+  hits.set(key, list);
+  return false;
+}
+
+// ── Krypto ──────────────────────────────────────────────────────────────
+const enc = new TextEncoder();
+const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (s: string) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+function safeEqual(a: string, b: string) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+const keyCache: Record<string, CryptoKey> = {};
+async function hmac(label: string, msg: string) {
+  keyCache[label] ??= await crypto.subtle.importKey("raw",
+    await crypto.subtle.digest("SHA-256", enc.encode(label + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"))),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", keyCache[label], enc.encode(msg)));
+}
+const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = (s: string) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+
+async function issueToken(tenant: string) {
+  const payload = b64u(JSON.stringify({ e: Date.now() + TOKEN_TTL_MS, t: tenant }));
+  return payload + "." + await hmac("charge-admin-v1:", payload);
+}
+// → Mandant des Tokens oder null
+async function verifyToken(tok: unknown): Promise<string | null> {
+  if (typeof tok !== "string" || !tok.includes(".") || tok.length > 300) return null;
+  const [payload, sig] = tok.split(".");
+  if (!safeEqual(sig, await hmac("charge-admin-v1:", payload))) return null;
+  try {
+    const p = JSON.parse(unb64u(payload));
+    if (!(p.e > Date.now())) return null;
+    return typeof p.t === "string" && TENANT_RE.test(p.t) ? p.t : DEFAULT_TENANT;
+  } catch { return null; }
+}
+// Simulations-Token (ausgestellt von charge-sim)
+async function isSimToken(tok: unknown): Promise<boolean> {
+  if (typeof tok !== "string" || !tok.includes(".") || tok.length > 400) return false;
+  const [payload, sig] = tok.split(".");
+  if (!safeEqual(sig, await hmac("charge-sim-v1:", payload))) return false;
+  try { return JSON.parse(unb64u(payload)).e > Date.now(); } catch { return false; }
+}
+
+// ── Eingaben ────────────────────────────────────────────────────────────
+const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+const day = (v: unknown, endOfDay = false) =>
+  typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)
+    ? new Date(v + (endOfDay ? "T23:59:59.999+01:00" : "T00:00:00+01:00")).toISOString() : null;
+const num = (v: unknown) => v === null || v === "" || v === undefined ? null : Number.isFinite(Number(v)) ? Number(v) : null;
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
+
+// Charger/Ladepunkte normalisieren: fortlaufende Nummern, gültige Typen
+function normChargers(list: unknown) {
+  const src = Array.isArray(list) ? list.slice(0, 60) : [];
+  let n = 0;
+  const chargers = src.map((c: any, idx: number) => {
+    const cn = idx + 1;
+    const connectors = (Array.isArray(c?.connectors) ? c.connectors.slice(0, 8) : []).map((x: any) => (n++, {
+      n, t: CONNECTOR_TYPES.includes(x?.t) ? x.t : "CCS", kw: num(x?.kw), evse: str(x?.evse, 60) || "", ...(x?.man ? { man: true } : {}),
+    }));
+    return { n: cn, label: str(c?.label, 60) || `Charger ${cn}`, model: str(c?.model, 160) || "",
+      ...(str(c?.inv, 300) ? { inv: str(c?.inv, 300) } : {}), connectors };
+  });
+  return { chargers, flat: chargers.flatMap((c) => c.connectors.map((x: any) => ({ ...x, charger: c.n }))) };
+}
+
+function cpLabel(st: any, n: number) {
+  const cps = st?.connectors || [];
+  const c = cps.find((x: any) => x.n === n);
+  if (!c?.charger) return `LP ${n}`;
+  const ch = (st.chargers || []).find((x: any) => x.n === c.charger);
+  return `${ch?.label || "Charger " + c.charger} · LP ${cps.filter((x: any) => x.charger === c.charger).findIndex((x: any) => x.n === n) + 1}`;
+}
+function fixedMail(en: boolean, inc: any, st: any, brand: string) {
+  const where = cpLabel(st, inc.connector).replace(/\bLP\b/, en ? "Connector" : "Ladepunkt");
+  const t = en
+    ? { h: "Good news – the connector works again", p: `The fault you reported (${inc.ticket_no}) has been fixed. You can charge at ${where} again.`, ft: "Thank you for your report!" }
+    : { h: "Gute Nachricht – der Ladepunkt funktioniert wieder", p: `Die gemeldete Störung (${inc.ticket_no}) ist behoben. Sie können an ${where} wieder laden.`, ft: "Danke für Ihre Meldung!" };
+  return `<!doctype html><html><body style="margin:0;background:#f4f6f5;font-family:Arial,Helvetica,sans-serif;color:#14201b"><div style="max-width:560px;margin:0 auto;padding:20px">
+      <div style="font-size:20px;font-weight:bold;margin:6px 0 14px"><span style="color:#F08C00">⚡</span> ${esc(brand)} <span style="font-weight:normal">Support</span></div>
+      <div style="background:#fff;border-radius:12px;padding:20px"><div style="font-size:18px;font-weight:bold;margin-bottom:8px">✅ ${esc(t.h)}</div>
+      <div style="font-size:14px;line-height:1.5;color:#444">${esc(t.p)}</div>
+      <div style="font-size:14px;color:#444;margin-top:12px">${esc((st?.project_id || inc.station_id) + (st?.address ? " – " + st.address : ""))}</div></div>
+      <div style="font-size:12px;color:#999;margin-top:12px;text-align:center">${esc(t.ft)}</div></div></body></html>`;
+}
+
+// wie bisher: in der Simulation gesperrt (Störungen/Kunden bearbeiten bleibt erlaubt – das spielt die Simulation durch)
+const SIM_BLOCKED = ["save", "delete", "set_password", "import_customers", "delete_customer", "upload_image", "delete_image", "set_hero", "update_ticket",
+  "catalog_import", "catalog_delete"];
+const TICKET_STATUS = ["neu", "in_arbeit", "erledigt"];
+
+export async function handle(req: Request): Promise<Response> {
+  const origin = req.headers.get("origin");
+  const headers = {
+    "Access-Control-Allow-Origin": origin && ORIGINS.includes(origin) ? origin : ORIGINS[0],
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, apikey, Authorization",
+    "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Origin",
+  };
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers });
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (req.method !== "POST") return json({ error: "Nur POST erlaubt" }, 405);
+  let b: any;
+  try { b = await req.json(); } catch { return json({ error: "Ungültiges JSON" }, 400); }
+  const action = String(b?.action || "");
+  const sim = await isSimToken(b?.sim);
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (limited(`all:${ip}`, 1500)) return json({ error: "Zu viele Anfragen" }, 429);
+
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+  // Simulation: nur SIM-Daten; sonst SIM ausgeblendet, außer sim_show
+  const simQ = (q: any) => sim ? q.eq("is_sim", true) : b?.sim_show === true ? q : q.eq("is_sim", false);
+  const simOk = (row: any) => sim ? !!row?.is_sim : b?.sim_show === true || !row?.is_sim;
+
+  try {
+    // ── Anmeldung ─────────────────────────────────────────────────────
+    if (action === "login") {
+      const tenant = typeof b.tenant === "string" && TENANT_RE.test(b.tenant) ? b.tenant : DEFAULT_TENANT;
+      if (limited(`login:${ip}`, 10)) return json({ error: "Zu viele Anmeldeversuche – bitte später erneut." }, 429);
+      const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", tenant).maybeSingle();
+      if (!tn || tn.active === false) return json({ error: "Passwort falsch" }, 401);
+      if (!(await checkPassword(db, tenant, b.password))) return json({ error: "Passwort falsch" }, 401);
+      return json({ token: await issueToken(tenant), tenant });
+    }
+
+    const T = await verifyToken(b.token);
+    if (!T) return json({ error: "Bitte neu anmelden" }, 401);
+    if (sim && SIM_BLOCKED.includes(action)) return json({ error: "In der Simulation gesperrt" }, 403);
+
+    const cfg = async (key: string) => (await db.from("charge_support_config").select("value").eq("tenant_id", T).eq("key", key).maybeSingle()).data?.value || "";
+    const brandName = async () => ((await db.from("charge_tenants").select("brand,name").eq("id", T).maybeSingle()).data?.brand?.name) || "HAPPY CHARGING";
+    const T_ = (table: string) => db.from(table); // Lesbarkeit: jede Abfrage unten setzt .eq("tenant_id", T)
+
+    async function sendMail(sessionId: string | null, kind: string, to: string, subject: string, html: string) {
+      const key = Deno.env.get("RESEND_API_KEY"), from = await cfg("MAIL_FROM");
+      const log = async (status: string, error?: string) => {
+        if (sessionId) await T_("charge_support_mails").insert({ tenant_id: T, session_id: sessionId, kind, recipient: to, subject, status, error: error?.slice(0, 1000) });
+      };
+      if (sim || /\.invalid$/i.test(String(to || ""))) { await log("sim", "Simulation – nicht versendet"); return true; }
+      if (!key || !from || !to) { await log("skipped", "RESEND_API_KEY / MAIL_FROM fehlt"); return false; }
+      try {
+        const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ from, to: [to], subject, html }) });
+        if (r.ok) { await log("sent"); return true; }
+        await log("failed", `${r.status} ${await r.text()}`); return false;
+      } catch (e) { await log("failed", String(e)); return false; }
+    }
+    async function telegram(sessionId: string | null, text: string) {
+      const bot = Deno.env.get("TELEGRAM_BOT_TOKEN"), chat = await cfg("TELEGRAM_CHAT_ID");
+      if (sim || !bot || !chat || !sessionId) return;
+      const { data: s } = await T_("charge_support_sessions").select("tg_thread_id").eq("tenant_id", T).eq("id", sessionId).maybeSingle();
+      await fetch(`https://api.telegram.org/bot${bot}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chat, text, ...(s?.tg_thread_id ? { message_thread_id: s.tg_thread_id } : {}) }) }).catch(() => {});
+    }
+
+    // ── Inventar-Katalog ──────────────────────────────────────────────
+    if (action === "catalog") {
+      const items: any[] = [];
+      for (let from = 0; from < 50000;) {
+        const { data, error } = await T_("charge_inv_catalog").select("c,b,n,art,ean,src").eq("tenant_id", T).order("id").range(from, from + 999);
+        if (error) throw new Error(error.message);
+        items.push(...(data || []));
+        if (!data || data.length < 1000) break;
+        from += 1000;
+      }
+      const sources: Record<string, number> = {};
+      for (const it of items) sources[it.src || "–"] = (sources[it.src || "–"] || 0) + 1;
+      return json({ items, sources });
+    }
+    if (action === "catalog_import") {
+      const src = str(b.src, 80) || "Import";
+      const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 1000).map((r: any) => {
+        const c = str(r?.c, 30) || "sonst", brand = str(r?.b, 60) || "", name = str(r?.n, 160) || "", art = str(r?.art, 40), ean = str(r?.ean, 20);
+        return { tenant_id: T, k: (src + "|" + (art || brand + "|" + name)).toLowerCase().slice(0, 300), c, b: brand, n: name, art, ean, src, wg: str(r?.wg, 40) };
+      }).filter((r: any) => r.n);
+      if (!rows.length) return json({ error: "Keine gültigen Zeilen" }, 400);
+      const { count } = await T_("charge_inv_catalog").select("id", { count: "exact", head: true }).eq("tenant_id", T);
+      if ((count || 0) + rows.length > 50000) return json({ error: "Katalog-Limit (50.000 Produkte) erreicht – bitte filtern oder alte Importe löschen." }, 400);
+      const { error } = await T_("charge_inv_catalog").upsert(rows, { onConflict: "tenant_id,k" });
+      if (error) throw new Error(error.message);
+      return json({ ok: true, n: rows.length });
+    }
+    if (action === "catalog_delete") {
+      const src = str(b.src, 80);
+      if (!src) return json({ error: "Quelle fehlt" }, 400);
+      const { error } = await T_("charge_inv_catalog").delete().eq("tenant_id", T).eq("src", src);
+      if (error) throw new Error(error.message);
+      return json({ ok: true });
+    }
+
+    // ── Projekte / Standorte ──────────────────────────────────────────
+    if (action === "list") {
+      const { data: st, error } = await T_("charge_stations")
+        .select("id,project_id,name,address,chargers,connectors,review_url,lat,lng,notify_email,active,updated_at,extras")
+        .eq("tenant_id", T).order("project_id", { ascending: true });
+      if (error) throw new Error(error.message);
+      const since = new Date(Date.now() - 30 * 864e5).toISOString();
+      const { data: ss } = await simQ(T_("charge_support_sessions").select("station_id,outcome,ticket_no").eq("tenant_id", T)).gt("started_at", since).limit(5000);
+      const stats: Record<string, any> = {};
+      for (const s of ss || []) {
+        const m = stats[s.station_id] ||= { visits: 0, tickets: 0, danger: 0 };
+        m.visits++; if (s.ticket_no) m.tickets++; if (s.outcome === "danger") m.danger++;
+      }
+      return json({ stations: (st || []).map((s: any) => ({ ...s, stats: stats[s.id] || { visits: 0, tickets: 0, danger: 0 } })) });
+    }
+    if (action === "save") {
+      const s = b.station || {};
+      const id = str(s.id, 40);
+      if (!id || !ID_RE.test(id)) return json({ error: "Stations-ID ungültig (nur Buchstaben, Ziffern, . _ -)" }, 400);
+      const projectId = str(s.project_id, 40);
+      if (projectId && !ID_RE.test(projectId)) return json({ error: "Projekt-ID ungültig" }, 400);
+      const { chargers, flat } = normChargers(s.chargers);
+      if (!flat.length) return json({ error: "Mindestens ein Charger mit einem Ladepunkt" }, 400);
+      const review = str(s.review_url, 400);
+      if (review && !/^https:\/\//.test(review)) return json({ error: "Google-Link muss mit https:// beginnen" }, 400);
+      const x = s.extras || {};
+      const row = {
+        id, project_id: projectId, name: str(s.name, 120), address: str(s.address, 200), chargers, connectors: flat, review_url: review,
+        lat: num(s.lat), lng: num(s.lng), notify_email: str(s.notify_email, 300), active: s.active !== false, updated_at: new Date().toISOString(),
+        extras: {
+          parking_info: str(x.parking_info, 2000) || "", tariff_info: str(x.tariff_info, 2000) || "", customer_info: str(x.customer_info, 2000) || "",
+          project_name: str(x.project_name, 120) || "", sanitary: !!x.sanitary, cpms: str(x.cpms, 80) || "", ocpp: str(x.ocpp, 20) || "",
+          comms: str(x.comms, 60) || "", payment: str(x.payment, 80) || "", inventory_note: str(x.inventory_note, 1000) || "",
+          nearby: (Array.isArray(x.nearby) ? x.nearby : []).slice(0, 40).map((f: any) => ({
+            cat: /^[a-z]{2,10}$/.test(String(f?.cat)) ? f.cat : "other", name: str(f?.name, 80) || "", sub: str(f?.sub, 80) || "",
+            d: Number.isFinite(+f?.d) && f?.d !== null && f?.d !== "" ? Math.max(0, Math.min(50000, Math.round(+f.d))) : null,
+            oh: str(f?.oh, 80) || "", note: str(f?.note, 120) || "",
+            lat: Number.isFinite(+f?.lat) && f?.lat !== null ? +(+f.lat).toFixed(6) : null,
+            lon: Number.isFinite(+f?.lon) && f?.lon !== null ? +(+f.lon).toFixed(6) : null, own: f?.own ? 1 : 0,
+          })).filter((f: any) => f.name),
+          nearby_at: typeof x.nearby_at === "string" && !isNaN(Date.parse(x.nearby_at)) ? x.nearby_at : null,
+          inventory: (Array.isArray(x.inventory) ? x.inventory : []).slice(0, 150).map((f: any) => ({
+            c: str(f?.c, 30) || "sonst", b: str(f?.b, 60) || "", n: str(f?.n, 160) || "", q: Math.max(1, Math.min(9999, Math.round(+f?.q || 1))),
+            x: !!f?.x, note: str(f?.note, 200) || "", art: str(f?.art, 40) || "",
+          })).filter((f: any) => f.n),
+        },
+      };
+      const original = str(s.original_id, 40);
+      if (original && original !== id) return json({ error: "Die Stations-ID kann nachträglich nicht geändert werden (QR-Codes zeigen darauf)." }, 400);
+      let error: any;
+      if (original) {
+        const r = await T_("charge_stations").update(row).eq("tenant_id", T).eq("id", original).select("id");
+        error = r.error;
+        if (!error && !(r.data || []).length) return json({ error: "Projekt nicht gefunden" }, 404);
+      } else {
+        error = (await T_("charge_stations").insert({ ...row, tenant_id: T })).error;
+      }
+      if (error) return json({ error: /duplicate|unique/i.test(error.message) ? "Stations- oder Projekt-ID ist schon vergeben" : error.message }, 400);
+      return json({ ok: true, station: row });
+    }
+    if (action === "delete") {
+      const id = str(b.id, 40);
+      if (!id) return json({ error: "ID fehlt" }, 400);
+      const { count } = await T_("charge_support_sessions").select("id", { count: "exact", head: true }).eq("tenant_id", T).eq("station_id", id);
+      if (count) {
+        await T_("charge_stations").update({ active: false, updated_at: new Date().toISOString() }).eq("tenant_id", T).eq("id", id);
+        return json({ ok: true, deactivated: true });
+      }
+      const { error } = await T_("charge_stations").delete().eq("tenant_id", T).eq("id", id);
+      if (error) throw new Error(error.message);
+      return json({ ok: true, deleted: true });
+    }
+
+    // ── QR-Aufrufe (Sitzungen) ────────────────────────────────────────
+    if (action === "sessions") {
+      let q = simQ(T_("charge_support_sessions")
+        .select("id,station_id,connector,started_at,last_event_at,outcome,ticket_no,ticket_status,contact,event_count,lang").eq("tenant_id", T))
+        .order("started_at", { ascending: false }).limit(Math.min(Number(b.limit) || 50, 200));
+      if (str(b.station, 40)) q = q.eq("station_id", b.station);
+      if (day(b.from)) q = q.gte("started_at", day(b.from));
+      if (day(b.to, true)) q = q.lte("started_at", day(b.to, true));
+      if (b.only_tickets) q = q.not("ticket_no", "is", null);
+      if (TICKET_STATUS.includes(b.status)) q = q.eq("ticket_status", b.status).not("ticket_no", "is", null);
+      const term = str(b.q, 80);
+      if (term) {
+        const clean = term.replace(/[^A-Za-z0-9@._+*\- ]/g, "").trim();
+        if (clean) {
+          const pat = `*${clean.replace(/[*\s]+/g, "*")}*`;
+          const { data: sts } = await T_("charge_stations").select("id,project_id,connectors").eq("tenant_id", T);
+          const stIds = (sts || []).filter((s: any) => String(s.project_id || "").toLowerCase() === clean.toLowerCase() || s.id.toLowerCase() === clean.toLowerCase()).map((s: any) => s.id);
+          const norm = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const evseHits: { id: string; n: number }[] = [];
+          if (norm(clean).length >= 3) for (const s of sts || []) for (const c of s.connectors || []) if (c.evse && norm(c.evse).includes(norm(clean))) evseHits.push({ id: s.id, n: c.n });
+          const ors = [`ticket_no.ilike.${pat}`, `contact.ilike.${pat}`];
+          const { data: ev } = await T_("charge_support_events").select("session_id").eq("tenant_id", T).in("type", ["ticket_submit", "incident_plus"])
+            .ilike("data->>ticketNo", pat.replace(/\*/g, "%")).limit(50);
+          const sids = [...new Set((ev || []).map((x: any) => x.session_id))];
+          if (sids.length) ors.push(`id.in.(${sids.join(",")})`);
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)) ors.push(`id.eq.${clean}`);
+          if (stIds.length) ors.push(`station_id.in.(${stIds.join(",")})`);
+          for (const h of evseHits.slice(0, 20)) ors.push(`and(station_id.eq.${h.id},connector.eq.${h.n})`);
+          q = q.or(ors.join(","));
+        }
+      }
+      const { data: rows, error } = await q;
+      if (error) throw new Error(error.message);
+      const ids = (rows || []).map((r: any) => r.id);
+      const tickets: Record<string, string[]> = {};
+      if (ids.length) {
+        const { data: ev } = await T_("charge_support_events").select("session_id,data").eq("tenant_id", T).in("type", ["ticket_submit", "incident_plus"]).in("session_id", ids);
+        for (const e of ev || []) { const no = e.data?.ticketNo; if (no) { tickets[e.session_id] ||= []; if (!tickets[e.session_id].includes(no)) tickets[e.session_id].push(no); } }
+      }
+      const nos = [...new Set(Object.values(tickets).flat())];
+      const status: Record<string, string> = {};
+      if (nos.length) for (const i of (await simQ(T_("charge_support_incidents").select("ticket_no,status").eq("tenant_id", T)).in("ticket_no", nos)).data || []) status[i.ticket_no] = i.status;
+      return json({ sessions: (rows || []).map((r: any) => ({ ...r, tickets: (tickets[r.id] || []).map((no) => ({ no, status: status[no] || "neu" })) })) });
+    }
+    if (action === "session") {
+      const id = str(b.id, 40);
+      const { data: s } = await simQ(T_("charge_support_sessions").select("*").eq("tenant_id", T)).eq("id", id).maybeSingle();
+      if (!s) return json({ error: "Nicht gefunden" }, 404);
+      const { data: events } = await T_("charge_support_events").select("at,type,connector,data").eq("tenant_id", T).eq("session_id", id).order("at").limit(1000);
+      const { data: mails } = await T_("charge_support_mails").select("created_at,kind,recipient,subject,status,error").eq("tenant_id", T).eq("session_id", id).order("created_at");
+      const photos: any[] = [];
+      for (const e of events || []) {
+        const p = e.data?.photo;
+        if (typeof p === "string" && p.includes("/")) {
+          const { data } = await db.storage.from("charge-support").createSignedUrl(p, 3600);
+          if (data?.signedUrl) photos.push({ path: p, url: data.signedUrl });
+        }
+      }
+      const customer = s.customer_id ? (await db.rpc("charge_cust_json", { p_id: s.customer_id, p_tenant: T })).data : null;
+      return json({ session: s, events: events || [], mails: mails || [], photos, customer });
+    }
+    if (action === "update_ticket") {
+      const id = str(b.id, 40);
+      const { data: s } = await simQ(T_("charge_support_sessions").select("id,notes").eq("tenant_id", T)).eq("id", id).maybeSingle();
+      if (!s) return json({ error: "Nicht gefunden" }, 404);
+      const patch: any = {};
+      if (TICKET_STATUS.includes(b.status)) patch.ticket_status = b.status;
+      const note = str(b.note, 2000);
+      if (note || patch.ticket_status) patch.notes = [...(Array.isArray(s.notes) ? s.notes : []), { at: new Date().toISOString(), text: note || "", status: patch.ticket_status || null }].slice(-200);
+      if (!Object.keys(patch).length) return json({ ok: true });
+      const { error } = await T_("charge_support_sessions").update(patch).eq("tenant_id", T).eq("id", id);
+      if (error) throw new Error(error.message);
+      return json({ ok: true, notes: patch.notes });
+    }
+
+    // ── Störungen ─────────────────────────────────────────────────────
+    if (action === "incidents") {
+      let q = simQ(T_("charge_support_incidents")
+        .select("id,ticket_no,station_id,connector,flow,title,status,created_at,last_report_at,reports,subscribers,resolved_at,escalated_at").eq("tenant_id", T))
+        .order("created_at", { ascending: false }).limit(200);
+      if (b.filter === "open") q = q.neq("status", "erledigt"); else if (b.filter === "erledigt") q = q.eq("status", "erledigt");
+      if (day(b.from)) q = q.gte("created_at", day(b.from));
+      if (day(b.to, true)) q = q.lte("created_at", day(b.to, true));
+      const term = str(b.q, 60);
+      if (term) q = q.ilike("ticket_no", `%${term.replace(/[^A-Za-z0-9-]/g, "")}%`);
+      const { data, error } = await q;
+      if (error) throw new Error(error.message);
+      return json({ incidents: (data || []).map((i: any) => ({ ...i, subscribers: (i.subscribers || []).length })) });
+    }
+    if (action === "search") {
+      const term = str(b.q, 80);
+      if (!term || term.length < 2) return json({ incidents: [], sessions: [], stations: [] });
+      const { data, error } = await db.rpc("charge_admin_search", { q: term, d_from: day(b.from), d_to: day(b.to, true), lim: 40, p_tenant: T });
+      if (error) throw new Error(error.message);
+      return json(data);
+    }
+    if (action === "overview") {
+      const to = day(b.to, true) || new Date().toISOString();
+      const from = day(b.from) || new Date(Date.now() - 30 * 864e5).toISOString();
+      const station = str(b.station, 40);
+      let sq = T_("charge_stations").select("id,project_id,name,chargers,connectors,active").eq("tenant_id", T).eq("active", true).order("project_id");
+      if (station) sq = sq.eq("id", station);
+      let iq = simQ(T_("charge_support_incidents").select("ticket_no,station_id,connector,title,status,created_at,resolved_at,reports").eq("tenant_id", T))
+        .lte("created_at", to).or(`resolved_at.is.null,resolved_at.gte.${from}`).limit(2000);
+      if (station) iq = iq.eq("station_id", station);
+      const [{ data: stations }, { data: incidents }, { data: daily, error }] = await Promise.all([sq, iq,
+        db.rpc("charge_admin_daily", { d_from: from, d_to: to, station, p_tenant: T })]);
+      if (error) throw new Error(error.message);
+      return json({ from, to, now: new Date().toISOString(), stations: stations || [], incidents: incidents || [], daily: daily || [] });
+    }
+    if (action === "incident") {
+      const no = str(b.ticket_no, 40);
+      const { data: inc } = await simQ(T_("charge_support_incidents").select("*").eq("tenant_id", T)).eq("ticket_no", no).maybeSingle();
+      if (!inc) return json({ error: "Nicht gefunden" }, 404);
+      const { data: reports } = await T_("charge_support_events").select("session_id,at,type,data").eq("tenant_id", T)
+        .in("type", ["ticket_submit", "incident_plus"]).eq("data->>ticketNo", no).order("at");
+      const photos: any[] = [];
+      for (const e of reports || []) {
+        const p = e.data?.photo;
+        if (typeof p === "string" && p.includes("/")) {
+          const { data } = await db.storage.from("charge-support").createSignedUrl(p, 3600);
+          if (data?.signedUrl) photos.push({ url: data.signedUrl });
+        }
+      }
+      const sids = [...new Set((reports || []).map((e: any) => e.session_id))];
+      const customers: Record<string, any> = {};
+      if (sids.length) {
+        const { data: ss } = await simQ(T_("charge_support_sessions").select("id,customer_id").eq("tenant_id", T)).in("id", sids).not("customer_id", "is", null);
+        for (const s of ss || []) customers[s.id] = (await db.rpc("charge_cust_json", { p_id: s.customer_id, p_tenant: T })).data;
+      }
+      return json({ incident: inc, reports: reports || [], photos, customers });
+    }
+    if (action === "update_incident") {
+      const no = str(b.ticket_no, 40);
+      const { data: inc } = await simQ(T_("charge_support_incidents").select("*").eq("tenant_id", T)).eq("ticket_no", no).maybeSingle();
+      if (!inc) return json({ error: "Nicht gefunden" }, 404);
+      const st = TICKET_STATUS.includes(b.status) ? b.status : null;
+      const note = str(b.note, 2000);
+      const patch: any = {};
+      if (st && st !== inc.status) {
+        patch.status = st;
+        patch.resolved_at = st === "erledigt" ? new Date().toISOString() : null;
+        if (st !== "erledigt") { patch.reminded_at = null; patch.escalated_at = null; }
+      }
+      if (note || patch.status) patch.notes = [...(Array.isArray(inc.notes) ? inc.notes : []), { at: new Date().toISOString(), text: note || "", status: patch.status || null }].slice(-200);
+      if (!Object.keys(patch).length) return json({ ok: true });
+      const { error } = await T_("charge_support_incidents").update(patch).eq("tenant_id", T).eq("id", inc.id);
+      if (error) return json({ error: error.code === "23505" ? "Für diesen Ladepunkt ist bereits eine andere Störung offen." : error.message }, 409);
+      let informed = 0;
+      if (patch.status === "erledigt") {
+        const { data: station } = await T_("charge_stations").select("id,project_id,address,connectors,chargers").eq("tenant_id", T).eq("id", inc.station_id).maybeSingle();
+        const brand = await brandName();
+        for (const sub of Array.isArray(inc.subscribers) ? inc.subscribers : []) {
+          const en = String(sub.lang || "de").startsWith("en");
+          if (await sendMail(inc.first_session, "customer", sub.email,
+            en ? `✅ Fixed: ${inc.ticket_no} – ${brand} Support` : `✅ Behoben: ${inc.ticket_no} – ${brand} Support`, fixedMail(en, inc, station, brand))) informed++;
+        }
+        await telegram(inc.first_session, `✅ Störung ${inc.ticket_no} auf „erledigt“ gesetzt${note ? ": " + note : ""}. Ladepunkt ist in der App wieder frei.${informed ? ` ${informed} Kunde(n) per Mail informiert.` : ""}`);
+      } else if (patch.status) {
+        await telegram(inc.first_session, `Status ${inc.ticket_no}: ${patch.status === "in_arbeit" ? "in Bearbeitung" : patch.status}${note ? " – " + note : ""}`);
+      }
+      return json({ ok: true, informed });
+    }
+
+    // ── Kunden (CRM) ──────────────────────────────────────────────────
+    if (action === "customers") {
+      const { data, error } = await db.rpc("charge_admin_customers", { q: str(b.q, 80), lim: 300, p_tenant: T });
+      if (error) throw new Error(error.message);
+      return json({ customers: (data || []).filter(simOk) });
+    }
+    if (action === "customer") {
+      const id = str(b.id, 40);
+      if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "ID fehlt" }, 400);
+      const { data, error } = await db.rpc("charge_admin_customer", { p_id: id, p_tenant: T });
+      if (error) throw new Error(error.message);
+      return data ? json({ customer: data }) : json({ error: "Nicht gefunden" }, 404);
+    }
+    if (action === "save_customer") {
+      const c = b.customer || {};
+      if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(c.email).trim())) return json({ error: "E-Mail ungültig" }, 400);
+      const { data, error } = await db.rpc("charge_admin_save_customer", { p: {
+        id: str(c.id, 40), name: str(c.name, 120), company: str(c.company, 120), email: str(c.email, 200), phone: str(c.phone, 60), notes: str(c.notes, 4000),
+        cards: (Array.isArray(c.cards) ? c.cards.slice(0, 200) : []).map((k: any) => ({ card_no: str(k?.card_no, 60), emsp: str(k?.emsp, 80),
+          status: ["aktiv", "gesperrt", "unbekannt"].includes(k?.status) ? k.status : "aktiv" })),
+      }, p_tenant: T });
+      if (error) return json({ error: /email/.test(error.message) && /unique|duplicate/.test(error.message) ? "Diese E-Mail gehört schon zu einem anderen Kunden" : error.message }, 400);
+      return json({ ok: true, customer: data });
+    }
+    if (action === "delete_customer") {
+      const id = str(b.id, 40);
+      if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "ID fehlt" }, 400);
+      const { error } = await T_("charge_customers").delete().eq("tenant_id", T).eq("id", id);
+      if (error) throw new Error(error.message);
+      return json({ ok: true });
+    }
+    if (action === "import_customers") {
+      const rows = (Array.isArray(b.rows) ? b.rows.slice(0, 5000) : []).map((r: any) => ({
+        name: str(r?.name, 120), company: str(r?.company, 120), email: str(r?.email, 200), phone: str(r?.phone, 60), notes: str(r?.notes, 1000),
+        card_no: str(r?.card_no, 60), emsp: str(r?.emsp, 80),
+        status: ["aktiv", "gesperrt", "unbekannt"].includes(String(r?.status || "").toLowerCase()) ? String(r.status).toLowerCase() : "aktiv",
+      }));
+      if (!rows.length) return json({ error: "Keine Zeilen" }, 400);
+      const { data, error } = await db.rpc("charge_admin_import_customers", { p_rows: rows, p_tenant: T });
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true, ...data });
+    }
+
+    // ── Standortfotos ─────────────────────────────────────────────────
+    if (["upload_image", "delete_image", "list_images", "set_hero"].includes(action)) {
+      const id = str(b.id, 40);
+      if (!id || !ID_RE.test(id)) return json({ error: "Stations-ID fehlt" }, 400);
+      // Fotos nur für eigene Stationen (eine noch nicht gespeicherte neue ID ist erlaubt)
+      const { data: holder } = await T_("charge_stations").select("tenant_id").eq("id", id).maybeSingle();
+      if (holder && holder.tenant_id !== T) return json({ error: "Projekt nicht gefunden" }, 404);
+      await db.storage.createBucket("charge-public", { public: true, fileSizeLimit: 4 * 1024 * 1024 }).catch(() => {});
+      const pub = (p: string) => db.storage.from("charge-public").getPublicUrl(p).data.publicUrl;
+      const galleryPath = (p: unknown) => typeof p === "string" && new RegExp(`^stations/${id.replace(/[.]/g, "\\.")}/g-[A-Za-z0-9-]{4,40}\\.jpg$`).test(p) ? p : null;
+      if (action === "list_images") {
+        const { data } = await db.storage.from("charge-public").list(`stations/${id}`, { limit: 100, sortBy: { column: "created_at", order: "asc" } });
+        return json({ images: (data || []).filter((f: any) => /^g-.*\.jpg$/.test(f.name)).map((f: any) => ({ path: `stations/${id}/${f.name}`, url: pub(`stations/${id}/${f.name}`) })),
+          hero: pub(`stations/${id}.jpg`) });
+      }
+      if (action === "set_hero") {
+        const p = galleryPath(b.path);
+        if (!p) return json({ error: "Bild fehlt" }, 400);
+        const { data: file, error: de } = await db.storage.from("charge-public").download(p);
+        if (de || !file) return json({ error: "Bild nicht gefunden" }, 404);
+        const { error } = await db.storage.from("charge-public").upload(`stations/${id}.jpg`, new Uint8Array(await file.arrayBuffer()), { contentType: "image/jpeg", upsert: true, cacheControl: "300" });
+        if (error) throw new Error(error.message);
+        return json({ ok: true, url: pub(`stations/${id}.jpg`) + "?v=" + Date.now() });
+      }
+      if (action === "delete_image") {
+        const p = galleryPath(b.path);
+        await db.storage.from("charge-public").remove([p || `stations/${id}.jpg`]);
+        return json({ ok: true });
+      }
+      const target = b.gallery ? `stations/${id}/g-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 4)}.jpg` : `stations/${id}.jpg`;
+      const m = String(b.data || "").match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) return json({ error: "Bitte ein Foto (JPEG) wählen" }, 400);
+      const raw = atob(m[1]);
+      if (raw.length > 4 * 1024 * 1024) return json({ error: "Bild zu groß (max. 4 MB)" }, 400);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const { error } = await db.storage.from("charge-public").upload(target, bytes, { contentType: "image/jpeg", upsert: true, cacheControl: "300" });
+      if (error) throw new Error(error.message);
+      if (b.gallery && b.hero) await db.storage.from("charge-public").upload(`stations/${id}.jpg`, bytes, { contentType: "image/jpeg", upsert: true, cacheControl: "300" });
+      return json({ ok: true, path: target, url: pub(target) + "?v=" + Date.now() });
+    }
+
+    // ── Passwort ändern ───────────────────────────────────────────────
+    if (action === "set_password") {
+      if (!(await checkPassword(db, T, b.old))) return json({ error: "Altes Passwort falsch" }, 401);
+      const pw = String(b.new || "");
+      if (pw.length < 10) return json({ error: "Neues Passwort: mindestens 10 Zeichen" }, 400);
+      const salt = hex(crypto.getRandomValues(new Uint8Array(8)).buffer);
+      const value = salt + "$" + await sha256(salt + ":" + pw);
+      const { data: ex } = await T_("charge_support_config").select("key").eq("tenant_id", T).eq("key", "ADMIN_PW_HASH").maybeSingle();
+      const { error } = ex
+        ? await T_("charge_support_config").update({ value, updated_at: new Date().toISOString() }).eq("tenant_id", T).eq("key", "ADMIN_PW_HASH")
+        : await T_("charge_support_config").insert({ tenant_id: T, key: "ADMIN_PW_HASH", value, updated_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+      return json({ ok: true });
+    }
+
+    return json({ error: "Unbekannte Aktion" }, 400);
+  } catch (e) {
+    console.error("charge-admin:", action, String((e as Error)?.message || e));
+    return json({ error: "Serverfehler" }, 500);
+  }
+}
+
+async function checkPassword(db: any, tenant: string, pw: unknown) {
+  const { data } = await db.from("charge_support_config").select("value").eq("tenant_id", tenant).eq("key", "ADMIN_PW_HASH").maybeSingle();
+  const stored = data?.value || "";
+  if (!stored || typeof pw !== "string" || !pw) return false;
+  const [salt, hash] = stored.split("$");
+  return safeEqual(hash || "", await sha256(salt + ":" + pw));
+}
+
+Deno.serve(handle);
