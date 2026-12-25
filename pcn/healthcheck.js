@@ -195,7 +195,7 @@ async function cleanupOldTestData() {
 
   // Geschützte Tabellen: dürfen mit dem öffentlichen Schlüssel NICHT lesbar
   // sein (Zugriff nur über die Edge Function pcn-secure).
-  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers", "charge_tenant_providers", "charge_market_providers", "charge_park_claims", "charge_sessions"]) {
+  for (const t of ["logbook", "vehicle_documents", "user_credentials", "emergency_profiles", "crm_people", "crm_notes", "crm_followups", "crm_partners", "workshop_access", "wanted_ads", "threads", "messages", "message_reactions", "users", "vehicle_transfers", "vehicle_trips", "vehicle_trip_settings", "charge_tenants", "charge_stations", "charge_customers", "charge_tenant_providers", "charge_market_providers", "charge_park_claims", "charge_sessions", "charge_admin_users"]) {
     const r = await q(`${t}?select=*&limit=1`);
     r.error ? ok(`Gesperrt: ${t}`) : bad(`Gesperrt: ${t}`, "mit dem öffentlichen Schlüssel lesbar");
   }
@@ -240,6 +240,15 @@ async function cleanupOldTestData() {
     o.status === 401 ? ok("Parken: Verwaltung ohne Anmeldung gesperrt") : bad("Parken: Verwaltung ohne Anmeldung gesperrt", o.error || "antwortet ohne Anmeldung");
     const m = await fn("charge-sim", { action: "catalog" });
     m.status === 401 ? ok("Simulation: ohne Anmeldung gesperrt") : bad("Simulation: ohne Anmeldung gesperrt", m.error || "antwortet ohne Anmeldung");
+  }
+  // ── Lade-Plattform: Benutzerkonten im Dashboard ──
+  {
+    const l = await fn("charge-admin", { action: "login", email: "healthcheck@qar.invalid", password: "falsch-falsch-falsch" });
+    l.status === 401 ? ok("Dashboard: Anmeldung per E-Mail prüft Zugangsdaten") : bad("Dashboard: Anmeldung per E-Mail prüft Zugangsdaten", l.error || "unerwartete Antwort");
+    const r = await fn("charge-admin", { action: "pw_reset_request", email: "healthcheck@qar.invalid" });
+    r.data && r.data.ok === true ? ok("Dashboard: „Passwort vergessen“ antwortet neutral") : bad("Dashboard: „Passwort vergessen“ antwortet neutral", r.error || "unerwartete Antwort");
+    const p = await fn("charge-admin", { action: "pw_set", code: "0".repeat(48), password: "irgendwas-langes" });
+    p.status === 400 ? ok("Dashboard: ungültiger Einladungslink abgelehnt") : bad("Dashboard: ungültiger Einladungslink abgelehnt", p.error || "unerwartete Antwort");
   }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──

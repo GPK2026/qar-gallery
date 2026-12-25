@@ -16,6 +16,7 @@
 //   • Prüfung/Freigabe der Betriebe (Bonität, Nachweise) macht die Plattform (hc).
 // ════════════════════════════════════════════════════════════════════════
 import { createClient as Ye } from "npm:@supabase/supabase-js@2";
+import { adminContext, mayDo, denied } from "../_shared/admin-auth.ts";
 const Oe = [
     "https://qar.gallery",
     "https://www.qar.gallery",
@@ -1001,8 +1002,18 @@ Zugang gesperrt – bitte Kontakt aufnehmen.",
 m_",
       )
     ) {
-      const adm = await he("charge-admin-v1", l.token);
-      if (!adm) return n({ error: "Bitte neu anmelden" }, 401);
+      const adm = await he("charge-admin-v1", l.token),
+        ACtx = await adminContext(iRaw, adm);
+      if (!adm || !ACtx) return n({ error: "Bitte neu anmelden" }, 401);
+      if (
+        !mayDo(
+          ACtx.role,
+          b,
+          ["m_settings", "m_jobs", "m_job", "m_suggest", "m_source", "m_providers", "m_provider"],
+          ["m_job_save", "m_photo", "m_photo_delete", "m_publish", "m_cancel", "m_award", "m_change", "m_change_withdraw", "m_co_decide", "m_done"],
+        )
+      )
+        return n(denied(ACtx.role), 403);
       CUR_T = typeof adm.t === "string" && TENANT_RE.test(adm.t) ? adm.t : PLATFORM;
       const isPlatform = CUR_T === PLATFORM,
         // Betriebe, die dieser Mandant sehen darf: Plattform alle; sonst verknüpfte,

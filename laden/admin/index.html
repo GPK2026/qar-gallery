@@ -434,6 +434,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
   <div class="sp"></div>
   <form id="gsF" class="hidden" autocomplete="off"><input id="gs" type="search" placeholder="🔎 Alles durchsuchen …" title="Volltextsuche: Vorgangsnummer, E-Mail, Telefon, Ladekarte, EVSE-ID, Chat, Beschreibung, Notizen …"></form>
   <button class="btn ghost sm hidden" id="simTg" title="Daten aus Simulationen (Test-Agenten) ein- oder ausblenden">🧪 <span class="t">SIM</span></button>
+  <span class="badge amber hidden" id="meB" title="Angemeldet"></span>
   <button class="btn ghost sm hidden" id="logout">Abmelden</button>
 </div></header>
 <div id="navBg" class="navbg"></div>
@@ -464,11 +465,11 @@ async function fapi(action,payload={}){
 async function api(action,payload={}){
   const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,token,sim_show:SIMSHOW,...payload})});
   const j=await r.json().catch(()=>({}));
-  if(r.status===401 && action!=="login" && action!=="set_password"){ logout(); throw new Error("Bitte neu anmelden"); }
+  if(r.status===401 && !["login","set_password","me_password","pw_set"].includes(action)){ logout(); throw new Error("Bitte neu anmelden"); }
   if(!r.ok) throw new Error(j.error||("Fehler "+r.status));
   return j;
 }
-function logout(){ token=null; try{ sessionStorage.removeItem("hc_admin"); }catch(e){} $("#nav").classList.add("hidden"); $("#navBtn").classList.add("hidden"); document.body.classList.remove("authed"); $("#curT").textContent=""; $("#logout").classList.add("hidden"); $("#simTg").classList.add("hidden"); loginView(); }
+function logout(){ const mb=$("#meB"); if(mb) mb.classList.add("hidden"); token=null; try{ sessionStorage.removeItem("hc_admin"); }catch(e){} $("#nav").classList.add("hidden"); $("#navBtn").classList.add("hidden"); document.body.classList.remove("authed"); $("#curT").textContent=""; $("#logout").classList.add("hidden"); $("#simTg").classList.add("hidden"); loginView(); }
 $("#logout").onclick=logout;
 document.querySelectorAll("#nav button[data-v]").forEach(b=>b.onclick=()=>go(b.dataset.v));
 function navOpen(o){ $("#nav").classList.toggle("open",o); $("#navBg").classList.toggle("on",o); document.body.style.overflow=o&&innerWidth<=1100?"hidden":""; }
@@ -562,17 +563,38 @@ function pkSites(){ const d=PK.data, box=$("#pkSites"); if(!box) return;
     try{ await papi("p_sites_save",{site:{station_id:el.dataset.st,enabled:f("enabled").checked,grace_min:+f("grace_min").value,max_min:+f("max_min").value,after_min:+f("after_min").value,claim_window_min:+f("claim_window_min").value,bay_max:bay,note:f("note").value}}); toast("Gespeichert"); pkLoad(); }catch(e){ toast(e.message,true); } }); }
 
 /* ---------- Login ---------- */
+// Persönliches Konto (E-Mail + Passwort) oder – ohne E-Mail – das gemeinsame Administrator-Passwort
 function loginView(){
+  const code=(location.hash.match(/setpw=([0-9a-f]{48})/)||[])[1];
+  if(code) return setPwView(code);
   main.innerHTML=`<div class="card login"><h1>Anmelden</h1><p class="sub">Betreiber-Dashboard für Projekte, Charger und Ladepunkte.</p>
-  <form id="lf"><label>Passwort</label><input type="password" id="pw" autocomplete="current-password" autofocus>
-  <button class="btn" style="width:100%;margin-top:12px">Anmelden</button></form></div>`;
-  $("#lf").onsubmit=async e=>{ e.preventDefault();
-    try{ const r=await api("login",{password:$("#pw").value}); token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} start(); }
+  <form id="lf"><label>E-Mail</label><input type="email" id="em" autocomplete="username" placeholder="name@firma.de" autofocus>
+  <label style="margin-top:10px">Passwort</label><input type="password" id="pw" autocomplete="current-password">
+  <button class="btn" style="width:100%;margin-top:12px">Anmelden</button></form>
+  <div class="row" style="margin-top:10px;font-size:13px"><a href="#" id="fg">Passwort vergessen?</a><div class="sp"></div><span class="muted">Gemeinsamer Zugang: E-Mail leer lassen</span></div></div>`;
+  $("#lf").onsubmit=async e=>{ e.preventDefault(); const em=$("#em").value.trim();
+    try{ const r=await api("login",em?{email:em,password:$("#pw").value}:{password:$("#pw").value}); token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} start(); }
+    catch(err){ toast(err.message,true); } };
+  $("#fg").onclick=async e=>{ e.preventDefault(); const em=$("#em").value.trim()||prompt("E-Mail Ihres Kontos:"); if(!em) return;
+    try{ await api("pw_reset_request",{email:em}); toast("Falls es ein Konto gibt, ist ein Link unterwegs (2 Std. gültig)."); }catch(err){ toast(err.message,true); } };
+}
+function setPwView(code){
+  main.innerHTML=`<div class="card login"><h1>Passwort festlegen</h1><p class="sub">Mindestens 10 Zeichen. Danach sind Sie direkt angemeldet.</p>
+  <form id="sf"><label>Neues Passwort</label><input type="password" id="p1" autocomplete="new-password" autofocus>
+  <label style="margin-top:10px">Wiederholen</label><input type="password" id="p2" autocomplete="new-password">
+  <button class="btn" style="width:100%;margin-top:12px">Speichern und anmelden</button></form></div>`;
+  $("#sf").onsubmit=async e=>{ e.preventDefault(); if($("#p1").value!==$("#p2").value) return toast("Die Passwörter stimmen nicht überein",true);
+    try{ const r=await api("pw_set",{code,password:$("#p1").value}); history.replaceState(null,"",location.pathname); token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} toast("Passwort gespeichert ✓"); start(); }
     catch(err){ toast(err.message,true); } };
 }
 function simTgPaint(){ const b=$("#simTg"); b.innerHTML=SIMSHOW?'🧪 <span class="t">SIM sichtbar</span>':'🧪 <span class="t">SIM</span>'; b.style.background=SIMSHOW?"var(--amber-soft)":""; b.style.borderColor=SIMSHOW?"#f0d9a0":""; }
 $("#simTg").onclick=()=>{ SIMSHOW=!SIMSHOW; try{ sessionStorage.setItem("hc_simshow",SIMSHOW?"1":"0"); }catch(e){} simTgPaint(); toast(SIMSHOW?"Simulationsdaten werden eingeblendet":"Simulationsdaten ausgeblendet"); const on=document.querySelector("#nav button.on"); go(on?on.dataset.v:"overview"); };
-function start(){ $("#nav").classList.remove("hidden"); $("#navBtn").classList.remove("hidden"); document.body.classList.add("authed"); $("#gsF").classList.remove("hidden"); $("#logout").classList.remove("hidden"); $("#simTg").classList.remove("hidden"); simTgPaint(); go("overview"); }
+let ME={role:"admin"};
+async function loadMe(){ try{ ME=await api("me"); }catch(e){ ME={role:"admin"}; }
+  const b=$("#meB"); b.textContent=(ME.user?(ME.user.name||ME.user.email):"Gemeinsamer Zugang")+" · "+(ME.role_label||ME.role); b.classList.remove("hidden");
+  // Simulation nur für Administratoren; der Server prüft jede Aktion ohnehin selbst
+  const sb=document.querySelector('#nav button[data-v="sim"]'); if(sb) sb.classList.toggle("hidden",ME.role!=="admin"); }
+function start(){ loadMe(); $("#nav").classList.remove("hidden"); $("#navBtn").classList.remove("hidden"); document.body.classList.add("authed"); $("#gsF").classList.remove("hidden"); $("#logout").classList.remove("hidden"); $("#simTg").classList.remove("hidden"); simTgPaint(); go("overview"); }
 $("#gsF").onsubmit=e=>{ e.preventDefault(); SQ.q=$("#gs").value.trim(); if(SQ.q.length>=2) go("search"); };
 
 /* ---------- Projekte ---------- */
@@ -2536,16 +2558,52 @@ async function loadOverview(){
   }catch(e){ box.innerHTML=`<div class="card muted">${esc(e.message)}</div>`; }
 }
 
-/* ---------- Einstellungen ---------- */
-function settingsView(){
-  main.innerHTML=`<div class="card" style="max-width:460px"><h2>Passwort ändern</h2>
+/* ---------- Einstellungen: eigenes Konto, Benutzer, gemeinsames Passwort ---------- */
+const ROLE_HELP={admin:"alles, inkl. Benutzer, Standorte, Schlüssel und Einstellungen",dispo:"Tagesgeschäft: Störungen, Tickets, Kunden, Termine, Aufträge",viewer:"nur ansehen"};
+async function settingsView(){
+  if(!ME||!ME.roles) await loadMe();
+  const isAdm=ME.role==="admin", roles=ME.roles||{admin:"Administrator",dispo:"Disposition",viewer:"Nur lesen"};
+  main.innerHTML=`<h1>Einstellungen</h1>
+  <div class="card" style="max-width:720px"><h2>Mein Zugang</h2>
+    <p class="muted" style="margin:0 0 8px">${ME.user?`${esc(ME.user.name||"")} · ${esc(ME.user.email)}`:"Gemeinsamer Zugang (Passwort ohne E-Mail)"} · Rolle: <b>${esc(ME.role_label||ME.role)}</b> – ${esc(ROLE_HELP[ME.role]||"")}</p>
+    ${ME.user?`<div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label>Aktuelles Passwort</label><input type="password" id="mo" autocomplete="current-password"></div>
+      <div><label>Neues Passwort (mind. 10 Zeichen)</label><input type="password" id="mn" autocomplete="new-password"></div><button class="btn" id="mp">Ändern</button></div>`:""}</div>
+  ${isAdm?`<div class="card" style="max-width:720px;margin-top:14px"><div class="row"><h2 style="margin:0">Benutzer</h2><div class="sp"></div></div>
+    <p class="muted" style="margin:6px 0 10px">Persönliche Zugänge mit Rolle. Neue Benutzer bekommen eine Einladung per E-Mail (7 Tage gültig) und legen ihr Passwort selbst fest.</p>
+    <div id="uList" class="muted">Lade …</div>
+    <form id="uNew" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
+      <div><label>E-Mail</label><input type="email" id="uE" required placeholder="name@firma.de"></div><div><label>Name</label><input id="uN" placeholder="optional"></div>
+      <div><label>Rolle</label><select id="uR">${Object.entries(roles).map(([k,l])=>`<option value="${k}" ${k==="dispo"?"selected":""}>${esc(l)}</option>`).join("")}</select></div>
+      <button class="btn">Einladen</button></form></div>
+  <div class="card" style="max-width:460px;margin-top:14px"><h2>Gemeinsames Passwort</h2><p class="muted" style="margin:0 0 8px">Zugang ohne E-Mail mit Administrator-Rechten. Mit persönlichen Konten wird er nur noch als Notfall-Zugang gebraucht.</p>
     <label>Aktuelles Passwort</label><input type="password" id="o" autocomplete="current-password">
     <label style="margin-top:10px">Neues Passwort (mind. 10 Zeichen)</label><input type="password" id="n" autocomplete="new-password">
-    <button class="btn" style="margin-top:12px" id="sp">Speichern</button></div>`;
+    <button class="btn" style="margin-top:12px" id="sp">Speichern</button></div>`:""}`;
+  if($("#mp")) $("#mp").onclick=async()=>{ try{ await api("me_password",{old:$("#mo").value,new:$("#mn").value}); toast("Passwort geändert ✓"); $("#mo").value=$("#mn").value=""; }catch(e){ toast(e.message,true); } };
+  if(!isAdm) return;
   $("#sp").onclick=async()=>{ try{ await api("set_password",{old:$("#o").value,new:$("#n").value}); toast("Passwort geändert ✓"); $("#o").value=$("#n").value=""; }catch(e){ toast(e.message,true); } };
+  $("#uNew").onsubmit=async e=>{ e.preventDefault(); try{ const r=await api("user_save",{user:{email:$("#uE").value,name:$("#uN").value,role:$("#uR").value}}); toast(r.mailed?"Einladung verschickt ✓":"Angelegt – Mail konnte nicht verschickt werden, bitte „Einladung erneut“",!r.mailed); $("#uE").value=$("#uN").value=""; usersLoad(roles); }catch(err){ toast(err.message,true); } };
+  usersLoad(roles);
 }
+async function usersLoad(roles){ const box=$("#uList"); if(!box) return; let L;
+  try{ L=(await api("users_list")).users; }catch(e){ box.textContent=e.message; return; }
+  if(!L.length){ box.innerHTML=`<span class="muted">Noch keine persönlichen Konten.</span>`; return; }
+  const self=ME.user&&ME.user.id, when=x=>x?new Date(x).toLocaleString("de-DE",{dateStyle:"short",timeStyle:"short"}):"–";
+  box.innerHTML=`<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:13px"><thead><tr><th style="text-align:left">Benutzer</th><th style="text-align:left">Rolle</th><th style="text-align:left">Status</th><th style="text-align:left">Zuletzt</th><th></th></tr></thead><tbody>${L.map(u=>`<tr data-id="${esc(u.id)}">
+    <td><b>${esc(u.name||"–")}</b><br><span class="muted">${esc(u.email)}</span></td>
+    <td><select class="u-role" style="min-width:140px" ${u.id===self?"disabled":""}>${Object.entries(roles).map(([k,l])=>`<option value="${k}" ${k===u.role?"selected":""}>${esc(l)}</option>`).join("")}</select></td>
+    <td>${!u.active?`<span class="badge off">gesperrt</span>`:u.has_password?`<span class="badge">aktiv</span>`:u.invite_open?`<span class="badge amber">eingeladen</span>`:`<span class="badge warn">Einladung abgelaufen</span>`}</td>
+    <td class="muted">${when(u.last_login_at)}</td>
+    <td style="white-space:nowrap">${u.id===self?`<span class="muted">(Sie)</span>`:`${u.active?`<button class="btn ghost sm u-inv">${u.has_password?"Neues Passwort":"Einladung erneut"}</button> `:""}<button class="btn ghost sm u-act">${u.active?"Sperren":"Entsperren"}</button> <button class="btn ghost sm u-del" title="Löschen">🗑</button>`}</td></tr>`).join("")}</tbody></table></div>`;
+  box.querySelectorAll("tr[data-id]").forEach(tr=>{ const u=L.find(x=>x.id===tr.dataset.id), q=c=>tr.querySelector(c);
+    const save=async(patch,msg)=>{ try{ await api("user_save",{user:{id:u.id,name:u.name,role:u.role,active:u.active,...patch}}); toast(msg); usersLoad(roles); }catch(e){ toast(e.message,true); usersLoad(roles); } };
+    q(".u-role").onchange=e=>save({role:e.target.value},"Rolle geändert ✓ – gilt sofort");
+    if(q(".u-act")) q(".u-act").onclick=()=>{ if(u.active&&!confirm(`${u.email} sperren? Laufende Sitzungen enden sofort.`)) return; save({active:!u.active},u.active?"Gesperrt":"Entsperrt"); };
+    if(q(".u-inv")) q(".u-inv").onclick=async()=>{ try{ const r=await api("user_invite",{id:u.id}); toast(r.mailed?"Link verschickt ✓":"Mail konnte nicht verschickt werden",!r.mailed); usersLoad(roles); }catch(e){ toast(e.message,true); } };
+    if(q(".u-del")) q(".u-del").onclick=async()=>{ if(!confirm(`Konto ${u.email} endgültig löschen?`)) return; try{ await api("user_delete",{id:u.id}); toast("Gelöscht"); usersLoad(roles); }catch(e){ toast(e.message,true); } };
+  }); }
 
-if(token) start(); else loginView();
+if(token && !/setpw=/.test(location.hash)) start(); else loginView();
 
 /* Passwortfelder: Auge zum Ein-/Ausblenden */
 function eyeify(root){ (root||document).querySelectorAll('input[type="password"]:not([data-eye])').forEach(inp=>{ inp.dataset.eye="1";

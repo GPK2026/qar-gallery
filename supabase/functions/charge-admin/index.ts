@@ -13,10 +13,15 @@
 // Simulation: Ein gültiges „sim“-Token (charge-sim) schaltet auf is_sim-Daten;
 // schreibende Aktionen sind dann gesperrt.
 //
+// Benutzerkonten (Whitelabel Schritt 3): Anmeldung per E-Mail + Passwort, Rollen
+// admin / dispo / viewer (siehe ../_shared/admin-auth.ts). Das gemeinsame Passwort
+// bleibt als Administrator-Zugang gültig.
+//
 // Deployment: verify_jwt = false (eigene Anmeldung per Passwort + HMAC-Token).
 // ════════════════════════════════════════════════════════════════════════
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { adminContext, mayDo, denied, ROLES, hashPassword, verifyPassword, newCode, codeHash } from "../_shared/admin-auth.ts";
 
 const ORIGINS = ["https://qar.gallery", "https://www.qar.gallery", "http://localhost:3000", "http://localhost:8765"];
 const TOKEN_TTL_MS = 12 * 36e5;
@@ -56,19 +61,19 @@ async function hmac(label: string, msg: string) {
 const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64u = (s: string) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
 
-async function issueToken(tenant: string) {
-  const payload = b64u(JSON.stringify({ e: Date.now() + TOKEN_TTL_MS, t: tenant }));
+async function issueToken(tenant: string, user?: string) {
+  const payload = b64u(JSON.stringify({ e: Date.now() + TOKEN_TTL_MS, t: tenant, ...(user ? { u: user } : {}) }));
   return payload + "." + await hmac("charge-admin-v1:", payload);
 }
-// → Mandant des Tokens oder null
-async function verifyToken(tok: unknown): Promise<string | null> {
-  if (typeof tok !== "string" || !tok.includes(".") || tok.length > 300) return null;
+// → Nutzlast { t: Mandant, u?: Benutzer } oder null
+async function verifyToken(tok: unknown): Promise<{ t: string; u?: string } | null> {
+  if (typeof tok !== "string" || !tok.includes(".") || tok.length > 400) return null;
   const [payload, sig] = tok.split(".");
   if (!safeEqual(sig, await hmac("charge-admin-v1:", payload))) return null;
   try {
     const p = JSON.parse(unb64u(payload));
     if (!(p.e > Date.now())) return null;
-    return typeof p.t === "string" && TENANT_RE.test(p.t) ? p.t : DEFAULT_TENANT;
+    return { t: typeof p.t === "string" && TENANT_RE.test(p.t) ? p.t : DEFAULT_TENANT, ...(typeof p.u === "string" ? { u: p.u } : {}) };
   } catch { return null; }
 }
 // Simulations-Token (ausgestellt von charge-sim)
@@ -126,6 +131,32 @@ function fixedMail(en: boolean, inc: any, st: any, brand: string) {
 const SIM_BLOCKED = ["save", "delete", "set_password", "import_customers", "delete_customer", "upload_image", "delete_image", "set_hero", "update_ticket",
   "catalog_import", "catalog_delete"];
 const TICKET_STATUS = ["neu", "in_arbeit", "erledigt"];
+// Rollen: was jede Rolle darf (lesen) und was zusätzlich die Disposition darf; alles andere nur admin
+const READ_ACTIONS = ["me", "me_password", "catalog", "list", "sessions", "session", "incidents", "incident", "search", "overview", "customers", "customer", "list_images"];
+const DISPO_ACTIONS = ["update_ticket", "update_incident", "save_customer"];
+const EMAIL_RE = /^[^\s@]{1,100}@[^\s@]{1,100}\.[a-z]{2,}$/i;
+const DASH_URL = "https://qar.gallery/laden/admin/";
+
+// Mail ohne Sitzungsbezug (Einladung, neues Passwort); Absender des Mandanten, sonst der Plattform
+async function plainMail(db: any, tenant: string, to: string, subject: string, html: string) {
+  const key = Deno.env.get("RESEND_API_KEY");
+  const { data } = await db.from("charge_support_config").select("tenant_id,value").eq("key", "MAIL_FROM").in("tenant_id", [tenant, DEFAULT_TENANT]);
+  const from = (data || []).find((r: any) => r.tenant_id === tenant)?.value || (data || []).find((r: any) => r.tenant_id === DEFAULT_TENANT)?.value;
+  if (!key || !from || !to || /\.invalid$/i.test(to)) return false;
+  try {
+    const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, html }) });
+    return r.ok;
+  } catch { return false; }
+}
+const codeMail = (brand: string, title: string, text: string, link: string, valid: string) =>
+  `<div style="font-family:Arial,sans-serif;max-width:560px;padding:20px"><div style="font-size:20px;font-weight:bold;margin-bottom:12px"><span style="color:#F08C00">⚡</span> ${esc(brand)} <span style="font-weight:normal">Dashboard</span></div>
+  <div style="background:#fff;border:1px solid #e1e6e3;border-radius:12px;padding:18px;font-size:14px;line-height:1.55"><b>${esc(title)}</b><p>${text}</p>
+  <p><a href="${esc(link)}" style="display:inline-block;background:#F08C00;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Passwort festlegen ›</a></p>
+  <p style="color:#666;font-size:12px">Der Link ist ${esc(valid)} gültig und kann nur einmal verwendet werden. Falls Sie das nicht angefordert haben, ignorieren Sie diese E-Mail.</p></div></div>`;
+const userOut = (u: any) => ({ id: u.id, email: u.email, name: u.name, role: u.role, role_label: ROLES[u.role] || u.role, active: u.active !== false,
+  has_password: !!u.pw_hash, invite_open: !!u.invite_hash && !!u.invite_expires && Date.parse(u.invite_expires) > Date.now(),
+  created_at: u.created_at, last_login_at: u.last_login_at });
 
 export async function handle(req: Request): Promise<Response> {
   const origin = req.headers.get("origin");
@@ -152,17 +183,58 @@ export async function handle(req: Request): Promise<Response> {
 
   try {
     // ── Anmeldung ─────────────────────────────────────────────────────
+    if (action === "login" && b.email) {
+      // persönliches Konto: E-Mail ist plattformweit eindeutig, der Mandant ergibt sich daraus
+      if (limited(`login:${ip}`, 10)) return json({ error: "Zu viele Anmeldeversuche – bitte später erneut." }, 429);
+      const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+      const { data: u } = await db.from("charge_admin_users").select("*").eq("email", email).maybeSingle();
+      const okPw = await verifyPassword(b.password, u?.pw_hash);
+      if (!u || !okPw || u.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
+      const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", u.tenant_id).maybeSingle();
+      if (!tn || tn.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
+      await db.from("charge_admin_users").update({ last_login_at: new Date().toISOString() }).eq("id", u.id);
+      return json({ token: await issueToken(u.tenant_id, u.id), tenant: u.tenant_id, role: u.role, name: u.name });
+    }
+    if (action === "pw_reset_request") {
+      // Antwort immer gleich – verrät nicht, ob es das Konto gibt
+      if (limited(`reset:${ip}`, 5)) return json({ error: "Zu viele Anfragen – bitte später erneut." }, 429);
+      const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+      const { data: u } = EMAIL_RE.test(email) ? await db.from("charge_admin_users").select("id,tenant_id,email,active").eq("email", email).maybeSingle() : { data: null };
+      if (u && u.active !== false) {
+        const c = await newCode();
+        await db.from("charge_admin_users").update({ invite_hash: c.hash, invite_expires: new Date(Date.now() + 2 * 36e5).toISOString() }).eq("id", u.id);
+        const brand = ((await db.from("charge_tenants").select("brand").eq("id", u.tenant_id).maybeSingle()).data?.brand?.name) || "HAPPY CHARGING";
+        await plainMail(db, u.tenant_id, u.email, "Neues Passwort für das Dashboard",
+          codeMail(brand, "Neues Passwort festlegen", "Für Ihr Dashboard-Konto wurde ein neues Passwort angefordert.", `${DASH_URL}#setpw=${c.code}`, "2 Stunden"));
+      }
+      return json({ ok: true });
+    }
+    if (action === "pw_set") {
+      if (limited(`pwset:${ip}`, 10)) return json({ error: "Zu viele Versuche – bitte später erneut." }, 429);
+      const code = String(b.code || "");
+      const pw = String(b.password || "");
+      if (!/^[0-9a-f]{48}$/.test(code)) return json({ error: "Link ungültig oder abgelaufen" }, 400);
+      if (pw.length < 10) return json({ error: "Passwort: mindestens 10 Zeichen" }, 400);
+      const { data: u } = await db.from("charge_admin_users").select("*").eq("invite_hash", await codeHash(code)).maybeSingle();
+      if (!u || !u.invite_expires || Date.parse(u.invite_expires) < Date.now() || u.active === false) return json({ error: "Link ungültig oder abgelaufen" }, 400);
+      await db.from("charge_admin_users").update({ pw_hash: await hashPassword(pw), invite_hash: null, invite_expires: null, last_login_at: new Date().toISOString(),
+        updated_at: new Date().toISOString() }).eq("id", u.id);
+      return json({ ok: true, token: await issueToken(u.tenant_id, u.id), tenant: u.tenant_id, role: u.role, name: u.name });
+    }
     if (action === "login") {
       const tenant = typeof b.tenant === "string" && TENANT_RE.test(b.tenant) ? b.tenant : DEFAULT_TENANT;
       if (limited(`login:${ip}`, 10)) return json({ error: "Zu viele Anmeldeversuche – bitte später erneut." }, 429);
       const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", tenant).maybeSingle();
       if (!tn || tn.active === false) return json({ error: "Passwort falsch" }, 401);
       if (!(await checkPassword(db, tenant, b.password))) return json({ error: "Passwort falsch" }, 401);
-      return json({ token: await issueToken(tenant), tenant });
+      return json({ token: await issueToken(tenant), tenant, role: "admin" });
     }
 
-    const T = await verifyToken(b.token);
-    if (!T) return json({ error: "Bitte neu anmelden" }, 401);
+    const TP = await verifyToken(b.token);
+    const ctx = TP ? await adminContext(db, TP) : null;
+    if (!TP || !ctx) return json({ error: "Bitte neu anmelden" }, 401);
+    const T = TP.t;
+    if (!mayDo(ctx.role, action, READ_ACTIONS, DISPO_ACTIONS)) return json(denied(ctx.role), 403);
     if (sim && SIM_BLOCKED.includes(action)) return json({ error: "In der Simulation gesperrt" }, 403);
 
     const cfg = async (key: string) => (await db.from("charge_support_config").select("value").eq("tenant_id", T).eq("key", key).maybeSingle()).data?.value || "";
@@ -548,7 +620,73 @@ export async function handle(req: Request): Promise<Response> {
       return json({ ok: true, path: target, url: pub(target) + "?v=" + Date.now() });
     }
 
-    // ── Passwort ändern ───────────────────────────────────────────────
+    // ── Benutzerkonten ────────────────────────────────────────────────
+    if (action === "me") {
+      const { data: tn } = await db.from("charge_tenants").select("id,name,brand").eq("id", T).maybeSingle();
+      return json({ tenant: T, tenant_name: tn?.name || null, brand: tn?.brand || null, role: ctx.role, role_label: ROLES[ctx.role],
+        user: ctx.user, shared_login: !ctx.user, roles: ROLES });
+    }
+    if (action === "me_password") {
+      if (!ctx.user) return json({ error: "Nur für persönliche Konten – das gemeinsame Passwort ändert ein Administrator unten." }, 400);
+      const { data: u } = await db.from("charge_admin_users").select("pw_hash").eq("id", ctx.user.id).maybeSingle();
+      if (!(await verifyPassword(b.old, u?.pw_hash))) return json({ error: "Altes Passwort falsch" }, 401);
+      const pw = String(b.new || "");
+      if (pw.length < 10) return json({ error: "Neues Passwort: mindestens 10 Zeichen" }, 400);
+      await db.from("charge_admin_users").update({ pw_hash: await hashPassword(pw), updated_at: new Date().toISOString() }).eq("id", ctx.user.id);
+      return json({ ok: true });
+    }
+    if (action === "users_list") {
+      const { data } = await db.from("charge_admin_users").select("*").eq("tenant_id", T).order("created_at");
+      return json({ users: (data || []).map(userOut), roles: ROLES });
+    }
+    const sendInvite = async (u: any, again = false) => {
+      const c = await newCode();
+      await db.from("charge_admin_users").update({ invite_hash: c.hash, invite_expires: new Date(Date.now() + 7 * 864e5).toISOString() }).eq("id", u.id);
+      const brand = await brandName();
+      const by = ctx.user?.name || ctx.user?.email || "Ihr Administrator";
+      return plainMail(db, T, u.email, again ? "Erinnerung: Ihr Zugang zum Dashboard" : `Einladung zum ${brand} Dashboard`,
+        codeMail(brand, `Willkommen${u.name ? ", " + u.name : ""}!`, `${esc(by)} hat Ihnen einen Zugang zum Betreiber-Dashboard eingerichtet (Rolle: <b>${esc(ROLES[u.role] || u.role)}</b>). Bitte legen Sie Ihr Passwort fest.`,
+          `${DASH_URL}#setpw=${c.code}`, "7 Tage"));
+    };
+    if (action === "user_save") {
+      const x = b.user || {};
+      const role = ROLES[x.role] ? x.role : "dispo";
+      const name = str(x.name, 120);
+      const id = typeof x.id === "string" && /^[0-9a-f-]{36}$/i.test(x.id) ? x.id : null;
+      if (id) {
+        const { data: u } = await db.from("charge_admin_users").select("*").eq("id", id).eq("tenant_id", T).maybeSingle();
+        if (!u) return json({ error: "Benutzer nicht gefunden" }, 404);
+        const active = x.active !== false;
+        if (ctx.user?.id === id && (role !== "admin" || !active)) return json({ error: "Eigene Rolle und eigenen Zugang bitte nicht selbst entziehen" }, 400);
+        await db.from("charge_admin_users").update({ name, role, active, updated_at: new Date().toISOString(), ...(active ? {} : { invite_hash: null, invite_expires: null }) }).eq("id", id).eq("tenant_id", T);
+        return json({ ok: true });
+      }
+      const email = String(x.email || "").trim().toLowerCase().slice(0, 200);
+      if (!EMAIL_RE.test(email)) return json({ error: "Bitte eine gültige E-Mail angeben" }, 400);
+      if (limited(`invite:${T}`, 50)) return json({ error: "Zu viele Einladungen – bitte später erneut." }, 429);
+      const { data: ex } = await db.from("charge_admin_users").select("id").eq("email", email).maybeSingle();
+      if (ex) return json({ error: "Für diese E-Mail gibt es schon ein Konto" }, 400);
+      const { data: u, error } = await db.from("charge_admin_users").insert({ tenant_id: T, email, name, role, active: true, created_by: ctx.user?.id || null }).select("*").single();
+      if (error) throw new Error(error.message);
+      const mailed = await sendInvite(u);
+      return json({ ok: true, id: u.id, mailed });
+    }
+    if (action === "user_invite") {
+      const { data: u } = await db.from("charge_admin_users").select("*").eq("id", String(b.id || "")).eq("tenant_id", T).maybeSingle();
+      if (!u || u.active === false) return json({ error: "Benutzer nicht gefunden oder gesperrt" }, 404);
+      if (limited(`invite:${T}`, 50)) return json({ error: "Zu viele Einladungen – bitte später erneut." }, 429);
+      return json({ ok: true, mailed: await sendInvite(u, !!u.pw_hash) });
+    }
+    if (action === "user_delete") {
+      const id = String(b.id || "");
+      if (ctx.user?.id === id) return json({ error: "Das eigene Konto kann nicht gelöscht werden" }, 400);
+      const { data: u } = await db.from("charge_admin_users").select("id").eq("id", id).eq("tenant_id", T).maybeSingle();
+      if (!u) return json({ error: "Benutzer nicht gefunden" }, 404);
+      await db.from("charge_admin_users").delete().eq("id", id).eq("tenant_id", T);
+      return json({ ok: true });
+    }
+
+    // ── Gemeinsames Passwort ändern (Administrator) ───────────────────
     if (action === "set_password") {
       if (!(await checkPassword(db, T, b.old))) return json({ error: "Altes Passwort falsch" }, 401);
       const pw = String(b.new || "");

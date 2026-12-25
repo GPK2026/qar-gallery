@@ -8,7 +8,7 @@ Plattform-Betreiber an (kein Self-Signup).
 |---|---|---|
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
 | 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | ✅ fertig (25.12.2026): Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v19, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · globale Eindeutigkeit abgelöst + PINs plattformweit eindeutig ✅ |
-| 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | offen |
+| 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ im Repo + getestet (Auslieferung nach Freigabe) – Details unten |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
 
@@ -48,3 +48,14 @@ Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
 - Techniker-PINs: `charge-field` prüft neue PINs plattformweit (Anmeldung ohne Station sucht mandantenübergreifend), PIN-Vergaben je Mandant begrenzt (30/Stunde), damit fremde PINs nicht ausprobiert werden können.
 - Eindeutigkeit: Migration `20261225e` entfernt die plattformweiten Regeln für Ladekarte, Kunden-E-Mail, Projekt-ID, Katalog und Telegram-Thema.
   Die Börse vergibt PINs bereits plattformweit eindeutig; ein Betrieb mit Zugängen bei mehreren Mandanten erhält eine gemeinsame PIN.
+
+## Benutzerkonten und Rollen (Schritt 3)
+- Tabelle `charge_admin_users` (Migration `20261226`): E-Mail (plattformweit eindeutig → Anmeldung ohne Mandantenauswahl), Name, Rolle, PBKDF2-Passwort, Einladungs-Code (nur als Hash, einmalig).
+- Rollen (`supabase/functions/_shared/admin-auth.ts`, in allen Dashboard-Funktionen eingebaut):
+  - **Administrator** – alles, inkl. Benutzer, Standorte, Schlüssel, Einstellungen, PIN-Vergabe, Simulation.
+  - **Disposition** – Tagesgeschäft: Störungen, Tickets, Kunden, Termine, Checklisten, Mängel, Aufträge ausschreiben/vergeben, Parken-Konflikte.
+  - **Nur lesen** – alles ansehen, nichts ändern.
+  - Unbekannte/neue Aktionen sind automatisch nur für Administratoren erlaubt.
+- Rolle wird bei jeder Anfrage aus der Datenbank gelesen: Rollenwechsel und Sperren wirken sofort, auch in laufenden Sitzungen.
+- Einladung per E-Mail (Link 7 Tage), „Passwort vergessen“ (Link 2 Stunden, Antwort verrät nicht, ob es das Konto gibt).
+- Das gemeinsame Passwort bleibt als Administrator-Zugang (Notfall) gültig; Abschalten je Mandant kommt mit Schritt 5.

@@ -11,6 +11,7 @@
 //   • Stations-Kennungen: zuerst die ID; eine Projekt-ID nur, wenn sie eindeutig ist.
 // ════════════════════════════════════════════════════════════════════════
 import { createClient as ee } from "npm:@supabase/supabase-js@2";
+import { adminContext, mayDo, denied } from "../_shared/admin-auth.ts";
 const Y = [
     "https://qar.gallery",
     "https://www.qar.gallery",
@@ -653,8 +654,10 @@ devorgang",
       return r(Array.isArray(n.plates) ? { at: S(t), results: m } : { at: S(t), ...m[0] });
     }
     if (!b.startsWith("p_")) return r({ error: "Unbekannte Aktion" }, 400);
-    const adm = await J("charge-admin-v1", n.token);
-    if (!adm) return r({ error: "Bitte neu anmelden" }, 401);
+    const adm = await J("charge-admin-v1", n.token),
+      ACtx = await adminContext(lRaw, adm);
+    if (!adm || !ACtx) return r({ error: "Bitte neu anmelden" }, 401);
+    if (!mayDo(ACtx.role, b, ["p_overview", "p_lookup"], ["p_resolve", "p_session"])) return r(denied(ACtx.role), 403);
     CUR_T = typeof adm.t === "string" && TENANT_RE.test(adm.t) ? adm.t : PLATFORM;
     if (b === "p_overview") {
       const e = O(n.days, 1, 60, 7),

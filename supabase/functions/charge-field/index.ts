@@ -13,6 +13,7 @@
 //   • Erinnerungen (Zeitplan) laufen für jeden aktiven Mandanten.
 // ════════════════════════════════════════════════════════════════════════
 import { createClient as Lt } from "npm:@supabase/supabase-js@2";
+import { adminContext, mayDo, denied } from "../_shared/admin-auth.ts";
 const kt = [
     "https://qar.gallery",
     "https://www.qar.gallery",
@@ -1052,7 +1053,18 @@ delete",
         "release_grant",
       ].includes($)
     ) {
-      if (!(await St("charge-admin-v1", t.token))) return s({ error: "Bitte neu anmelden" }, 401);
+      const ACtx = await adminContext(iRaw, await St("charge-admin-v1", t.token));
+      if (!ACtx) return s({ error: "Bitte neu anmelden" }, 401);
+      // Rollen (../_shared/admin-auth.ts): lesen für alle, Tagesgeschäft für Disposition, Rest nur Administrator
+      if (
+        !mayDo(
+          ACtx.role,
+          $,
+          ["staff_list", "checklist_list", "report_list", "report_get", "defect_list", "settings_get", "economics", "incident_field_info", "schedule", "contact_meta", "contact_links", "release_list"],
+          ["checklist_save", "defect_update", "incident_assign", "checklist_assign", "defect_escalate_admin", "appt_save", "appt_delete", "contact_save_ext", "report_share", "release_decide"],
+        )
+      )
+        return s(denied(ACtx.role), 403);
       if ($ === "staff_list") {
         const { data: e } = await z(
             i.from("charge_field_staff").select(

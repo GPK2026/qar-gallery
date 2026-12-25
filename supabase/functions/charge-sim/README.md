@@ -2,7 +2,8 @@
 
 - `index.ts` – Quelltext (formatiert, mandantenfähig). Hier ändern.
 - `dist.js` – daraus gebaute, komprimierte Fassung, die ausgeliefert wird:
-  `npx esbuild supabase/functions/charge-sim/index.ts --minify --format=esm --outfile=supabase/functions/charge-sim/dist.js`
+  `npx esbuild supabase/functions/charge-sim/index.ts --bundle --external:'npm:*' --minify --format=esm --outfile=supabase/functions/charge-sim/dist.js`
+  (`--bundle` baut das gemeinsame Rollen-Modul `../_shared/admin-auth.ts` mit ein)
 - Auslieferung: Die Edge Function besteht nur aus einem Import dieser `dist.js`
   über jsDelivr, fest an den Commit gebunden
   (`https://cdn.jsdelivr.net/gh/GPK2026/qar-gallery@<commit>/supabase/functions/charge-sim/dist.js`).

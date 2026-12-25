@@ -14,6 +14,7 @@
 // weder ein Lauf noch das Aufräumen Daten anderer Mandanten berühren.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { adminContext, mayDo, denied } from "../_shared/admin-auth.ts";
 
 const ORIGINS = ["https://qar.gallery", "https://www.qar.gallery", "http://localhost:3000", "http://localhost:8765"];
 const enc = new TextEncoder();
@@ -241,6 +242,9 @@ export const handle = async (req: Request) => {
   const action = String(body?.action || "");
   const adm: any = await readToken("charge-admin-v1", body.token);
   if (!adm) return json({ error: "Bitte neu anmelden" }, 401);
+  const ACtx = await adminContext(createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } }), adm);
+  if (!ACtx) return json({ error: "Bitte neu anmelden" }, 401);
+  if (!mayDo(ACtx.role, action, ["catalog", "runs", "run"], [])) return json(denied(ACtx.role), 403);
   if ((typeof adm.t === "string" ? adm.t : PLATFORM) !== PLATFORM) return json({ error: "Die Simulation steht derzeit nur der Plattform zur Verfügung" }, 403);
   const db = scopeTenant(createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } }), PLATFORM);
   const FN = Deno.env.get("SUPABASE_URL") + "/functions/v1/";

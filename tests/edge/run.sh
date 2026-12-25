@@ -13,7 +13,7 @@ done
 # Lade-Plattform (Quelltext unter supabase/functions/)
 for f in charge-admin charge-support charge-field charge-market charge-sim charge-park; do
   sed -E -e 's#import \{ createClient( as [A-Za-z]+)? \} from "npm:@supabase/supabase-js@2";#import { createClient\1 } from "../mock.ts";#' \
-      -e 's#^Deno.serve\(handle\);#// (Deno.serve im Test entfernt)#' "../../supabase/functions/${f}/index.ts" > ".build/${f}.ts"
+      -e 's#"\.\./_shared/#"../../../supabase/functions/_shared/#' -e 's#^Deno.serve\(handle\);#// (Deno.serve im Test entfernt)#' "../../supabase/functions/${f}/index.ts" > ".build/${f}.ts"
   grep -q '"../mock.ts"' ".build/${f}.ts" || { echo "Umbau von ${f} fehlgeschlagen"; exit 1; }
 done
 DENO="${DENO:-deno}"
