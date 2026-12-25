@@ -185,6 +185,13 @@ async function cleanupOldTestData() {
     const no = await fn("charge-support", { action: "station", station: "XX-UNBEKANNT-1" });
     no.data && no.data.station === null ? ok("Kunden-App: unbekannte Station → keine Daten") : bad("Kunden-App: unbekannte Station → keine Daten", no.error || "unerwartete Antwort");
   }
+  // ── Lade-Plattform: Service-App (charge-field) ──
+  {
+    const a = await fn("charge-field", { action: "staff_list" });
+    a.status === 401 ? ok("Service-App: Verwaltung ohne Anmeldung gesperrt") : bad("Service-App: Verwaltung ohne Anmeldung gesperrt", a.error || "antwortet ohne Anmeldung");
+    const l = await fn("charge-field", { action: "login", pin: "00000000", station: "DE-TST-E0001" });
+    l.status === 401 && /PIN/.test(l.error || "") ? ok("Service-App: PIN-Anmeldung prüft PIN") : bad("Service-App: PIN-Anmeldung prüft PIN", l.error || "unerwartete Antwort");
+  }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──
   // Kein echter Nutzer wird angefasst.
