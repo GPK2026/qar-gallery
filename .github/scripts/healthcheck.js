@@ -191,6 +191,8 @@ async function cleanupOldTestData() {
     a.status === 401 ? ok("Service-App: Verwaltung ohne Anmeldung gesperrt") : bad("Service-App: Verwaltung ohne Anmeldung gesperrt", a.error || "antwortet ohne Anmeldung");
     const l = await fn("charge-field", { action: "login", pin: "00000000", station: "DE-TST-E0001" });
     l.status === 401 && /PIN/.test(l.error || "") ? ok("Service-App: PIN-Anmeldung prüft PIN") : bad("Service-App: PIN-Anmeldung prüft PIN", l.error || "unerwartete Antwort");
+    const br = await fn("charge-field", { action: "brand", station: "DE-TST-E0001" });
+    br.data && br.data.brand && /^#[0-9a-f]{6}$/i.test(br.data.brand.color || "") && br.data.brand.name ? ok("Service-App: Marke des Betreibers abrufbar") : bad("Service-App: Marke des Betreibers abrufbar", br.error || "unerwartete Antwort");
   }
   // ── Lade-Plattform: Auftragsbörse (charge-market) ──
   {

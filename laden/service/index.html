@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f4f6f5;--card:#fff;--ink:#14201b;--muted:#5d6b65;--line:#e1e6e3;--brand:#0a8f5a;--brand-soft:#e3f4ec;--warn:#b42318;--warn-soft:#fdecea;--amber:#9a6700;--amber-soft:#fff6db;--r:16px}
+:root{--bg:#f4f6f5;--card:#fff;--ink:#14201b;--muted:#5d6b65;--line:#e1e6e3;--brand:#0a8f5a;--brand-soft:#e3f4ec;--brand-dark:#08603d;--brand-ink:#fff;--warn:#b42318;--warn-soft:#fdecea;--amber:#9a6700;--amber-soft:#fff6db;--r:16px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;font-size:16px;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -35,7 +35,7 @@ h2{font-size:16px;margin:18px 2px 10px}
 .btn:disabled{opacity:.5}
 .mt{margin-top:10px}
 .back{background:none;border:0;color:var(--muted);padding:4px 0 10px;font-size:15px}
-.chip{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;background:var(--brand-soft);color:#08603d}
+.chip{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;background:var(--brand-soft);color:var(--brand-dark)}
 .chip.warn{background:var(--warn-soft);color:var(--warn)}.chip.amber{background:var(--amber-soft);color:var(--amber)}.chip.grey{background:#eef1ef;color:var(--muted)}
 /* PIN */
 .pin-dots{display:flex;justify-content:center;gap:12px;margin:18px 0 8px}
@@ -75,7 +75,7 @@ h2{font-size:16px;margin:18px 2px 10px}
 .item .hint{font-size:13px;color:var(--amber);background:var(--amber-soft);border-radius:10px;padding:8px 10px;margin-top:8px;line-height:1.4}
 .tri{display:grid;grid-template-columns:1fr 1fr 70px;gap:8px;margin-top:10px}
 .tri button{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:12px 6px;font-weight:700;font-size:15px}
-.tri button.ok.on{background:#e3f4ec;border-color:#0a8f5a;color:#08603d}
+.tri button.ok.on{background:#e3f4ec;border-color:#0a8f5a;color:var(--brand-dark)}
 .tri button.bad.on{background:var(--warn-soft);border-color:#d03b3b;color:var(--warn)}
 .tri button.na.on{background:#eef1ef;border-color:#9aa5a0}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
@@ -84,7 +84,7 @@ h2{font-size:16px;margin:18px 2px 10px}
 input.f,textarea.f{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-size:16px;margin-top:10px;background:#fff}
 textarea.f{min-height:76px;resize:vertical}
 .photo{display:flex;align-items:center;gap:10px;margin-top:10px}
-.photo label{border:1.5px dashed #b9d9c8;background:#f7fbf9;border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px;color:#08603d}
+.photo label{border:1.5px dashed #b9d9c8;background:#f7fbf9;border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px;color:var(--brand-dark)}
 .photo{flex-wrap:wrap}.photo input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}.photo label{position:relative;cursor:pointer}.photo label.up{border-color:#d4dbd8;background:#fff;color:#33413b}
 .photo img{max-height:90px;border-radius:10px}.ph-x{border:0;background:#fde0de;color:#b42318;border-radius:999px;width:28px;height:28px;font-weight:700}
 .ka-row{display:flex;gap:10px;align-items:center;margin-top:8px}.ka{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:8px 14px;font-weight:700;font-size:14px;color:var(--muted)}.ka.on{background:#eef1ef;border-color:#9aa5a0;color:var(--ink)}
@@ -126,15 +126,15 @@ textarea.f{min-height:76px;resize:vertical}
 .prio-card.on{border-color:var(--brand);background:var(--brand-soft)}.prio-card small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .dtag{display:inline-block;border-radius:999px;padding:2px 9px;font-weight:700;font-size:12px;white-space:nowrap}
 .d-over{background:#d03b3b;color:#fff}.d-urgent{background:#fde0de;color:#b42318}.d-soon{background:#ffe6c7;color:#9a5300}.d-ok{background:#eef1ef;color:#5d6b65}
-.no{font-family:ui-monospace,Menlo,monospace;font-size:22px;font-weight:800;background:var(--brand-soft);color:#08603d;border-radius:12px;padding:12px;text-align:center;margin:10px 0}
-.geo{margin-top:10px;border-radius:12px;padding:9px 12px;background:#f3f6f4;font-size:13.5px;display:flex;flex-direction:column;gap:2px}.geo span{color:#667;font-size:12.5px}.geo.ok{background:#e8f6ef;color:#08603d}.geo.bad{background:#fff4e5;color:#9a4a00}
+.no{font-family:ui-monospace,Menlo,monospace;font-size:22px;font-weight:800;background:var(--brand-soft);color:var(--brand-dark);border-radius:12px;padding:12px;text-align:center;margin:10px 0}
+.geo{margin-top:10px;border-radius:12px;padding:9px 12px;background:#f3f6f4;font-size:13.5px;display:flex;flex-direction:column;gap:2px}.geo span{color:#667;font-size:12.5px}.geo.ok{background:#e8f6ef;color:var(--brand-dark)}.geo.bad{background:#fff4e5;color:#9a4a00}
 .geo-ph{border:2px solid #f08c00}
 </style>
 </head>
 <body>
 <header>
-  <svg viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg>
-  <div class="t">HAPPY CHARGING <span>Service</span></div>
+  <svg class="brand-bolt" viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg>
+  <div class="t" id="brandT">HAPPY CHARGING <span>Service</span></div>
   <button class="btn ghost sm hidden" id="out" style="display:none">Abmelden</button>
 </header>
 <div class="wrap" id="view"></div>
@@ -144,6 +144,22 @@ const API="https://xsyuhfleesstrchcwspg.supabase.co/functions/v1/charge-field";
 const IMG="https://xsyuhfleesstrchcwspg.supabase.co/storage/v1/object/public/charge-public/stations/";
 const $=s=>document.querySelector(s), view=$("#view");
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+/* ---------- Marke je Betreiber (Whitelabel) – Werte werden hier nochmals geprüft ---------- */
+let BRAND={name:"HAPPY CHARGING",color:"#0a8f5a",accent:"#F08C00",logo:null,hotline:"",hotline_hours:"",privacy_url:"",imprint_url:"",email:""};
+function hexMix(h,t,p){ const a=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)), b=[1,3,5].map(i=>parseInt(t.slice(i,i+2),16)); return "#"+a.map((v,i)=>Math.round(v+(b[i]-v)*p).toString(16).padStart(2,"0")).join(""); }
+function brandClean(b){ const hex=/^#[0-9a-f]{6}$/i, https=u=>typeof u==="string"&&/^https:\/\/[^\s"'<>]+$/.test(u)?u:"", t=(v,n)=>typeof v==="string"?v.replace(/[<>]/g,"").trim().slice(0,n):"";
+  return {name:t(b.name,60)||BRAND.name,color:hex.test(b.color||"")?b.color:BRAND.color,accent:hex.test(b.accent||"")?b.accent:BRAND.accent,logo:https(b.logo)||null,
+    hotline:t(b.hotline,40).replace(/[^\d+ ()/-]/g,""),hotline_hours:t(b.hotline_hours,60),privacy_url:https(b.privacy_url),imprint_url:https(b.imprint_url),email:t(b.email,200)}; }
+function applyBrandBase(b){ if(!b||typeof b!=="object") return false; BRAND=brandClean(b);
+  const r=document.documentElement.style, lum=[1,3,5].map(i=>parseInt(BRAND.color.slice(i,i+2),16)/255).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+  r.setProperty("--brand",BRAND.color); r.setProperty("--brand-soft",hexMix(BRAND.color,"#ffffff",.88)); r.setProperty("--brand-dark",hexMix(BRAND.color,"#000000",.4)); r.setProperty("--brand-ink",lum>.6?"#14201b":"#ffffff");
+  document.querySelectorAll("svg.bolt polygon, svg.brand-bolt polygon").forEach(p=>p.setAttribute("fill",BRAND.accent));
+  document.querySelectorAll("svg.bolt, svg.brand-bolt").forEach(s=>{ const nx=s.nextElementSibling; if(nx&&nx.classList&&nx.classList.contains("brand-logo")) nx.remove(); s.style.display=BRAND.logo?"none":"";
+    if(BRAND.logo){ const im=document.createElement("img"); im.className="brand-logo"; im.alt=""; im.src=BRAND.logo; im.style.cssText="height:26px;max-width:120px;object-fit:contain;vertical-align:middle;margin-right:6px"; s.after(im); } });
+  return true; }
+function applyBrand(b){ if(!applyBrandBase(b)) return; document.title=BRAND.name+" Service"; const t=document.getElementById("brandT"); if(t) t.innerHTML=esc(BRAND.name)+" <span>Service</span>";
+  try{ sessionStorage.setItem("hc_field_brand",JSON.stringify(BRAND)); }catch(e){} }
+try{ const sb=JSON.parse(sessionStorage.getItem("hc_field_brand")||"null"); if(sb) applyBrand(sb); }catch(e){}
 const fmt=d=>new Date(d).toLocaleString("de-DE",{dateStyle:"short",timeStyle:"short"});
 let station=decodeURIComponent((location.hash||"").slice(1)).split(".")[0]||"";
 window.addEventListener("hashchange",()=>{ const n=decodeURIComponent((location.hash||"").slice(1)).split(".")[0]||""; if(n===station) return; station=n; S.run=null; if(S.auth) (station?homeView():projectsView()); else loginView(); });
@@ -175,7 +191,7 @@ function loginView(msg){
   const draw=()=>{ $("#dots").innerHTML=Array.from({length:Math.max(4,pin.length)},(_,i)=>`<i class="${i<pin.length?"on":""}"></i>`).join(""); };
   draw();
   const go=async()=>{ if(pin.length<4) return; $("#err").textContent="Prüfe …";
-    try{ const r=await api("login",{pin}); S.auth={token:r.token,staff:r.staff,exp:Date.now()+11.5*3600e3}; try{ sessionStorage.setItem("hc_field",JSON.stringify(S.auth)); }catch(e){} station?homeView():projectsView(); }
+    try{ const r=await api("login",{pin}); if(r.brand) applyBrand(r.brand); S.auth={token:r.token,staff:r.staff,exp:Date.now()+11.5*3600e3}; try{ sessionStorage.setItem("hc_field",JSON.stringify(S.auth)); }catch(e){} station?homeView():projectsView(); }
     catch(e){ pin=""; draw(); $("#err").textContent=e.message; } };
   view.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{ const k=b.dataset.k;
     if(k==="del") pin=pin.slice(0,-1); else if(k==="ok") return go(); else if(pin.length<8) pin+=k;
@@ -212,7 +228,7 @@ async function homeView(){
   $("#out").style.display="inline-block";
   view.innerHTML=`<div class="muted">Lade Standort …</div>`;
   if(!station) return projectsView();
-  try{ S.home=await api("home"); }catch(e){ view.innerHTML=`<div class="card"><b>${esc(e.message)}</b><button class="btn mt" onclick="projectsView()">Anderes Projekt wählen</button><button class="btn ghost mt" onclick="logout()">Mit anderer PIN anmelden</button></div>`; return; }
+  try{ S.home=await api("home"); if(S.home&&S.home.brand) applyBrand(S.home.brand); }catch(e){ view.innerHTML=`<div class="card"><b>${esc(e.message)}</b><button class="btn mt" onclick="projectsView()">Anderes Projekt wählen</button><button class="btn ghost mt" onclick="logout()">Mit anderer PIN anmelden</button></div>`; return; }
   if(Array.isArray(S.home.roles)&&S.home.roles.length){ ROLE_L={}; S.home.roles.filter(r=>r.repair).forEach(r=>ROLE_L[r.k]=r.l); }
   const h=S.home, st=h.station, stoer=h.checklists.find(l=>l.id==="stoerung");
   view.innerHTML=`<div class="row" style="margin:0 2px 8px;align-items:center"><div class="small muted" style="flex:1">Angemeldet: <b style="color:var(--ink)">${esc(h.me.name)}</b> · ${esc(h.me.role_label)}${h.me.company?" · "+esc(h.me.company):""}</div><button class="btn ghost sm" id="swp">⇄ Projekt wechseln</button></div>
@@ -552,13 +568,15 @@ function doneView(r){
   const cl=S.run.cl; scrollTo(0,0);
   view.innerHTML=`<div class="card center"><div class="big">${r.result==="ok"?"✅":"⚠️"}</div><h1>Protokoll gespeichert</h1>
     <div class="no">${esc(r.report_no)}</div>
-    ${r.defect_resolved?`<p style="color:#08603d;font-weight:700">Mangel ${esc(S.run.defect&&S.run.defect.defect_no||"")} aktualisiert.</p>`:""}
+    ${r.defect_resolved?`<p style="color:var(--brand-dark);font-weight:700">Mangel ${esc(S.run.defect&&S.run.defect.defect_no||"")} aktualisiert.</p>`:""}
     ${r.work_minutes!=null?`<div class="card" style="text-align:left;margin:10px 0"><div class="tsum"><span>Arbeitszeit vor Ort</span><b>${hm(r.work_minutes)}</b></div>${r.measured_minutes!==r.work_minutes?`<div class="tsum"><span>davon gemessen</span><span>${hm(r.measured_minutes)} (korrigiert)</span></div>`:""}${r.pause_minutes?`<div class="tsum"><span>Pausen abgezogen</span><span>${r.pause_minutes} Min.</span></div>`:""}${r.travel_minutes?`<div class="tsum"><span>Anfahrt</span><span>${r.travel_minutes} Min.</span></div>`:""}</div>`:""}
-    <p class="muted">${esc(cl.title)} · ${r.result==="ok"?"ohne Mängel":r.defects+" Mangel/Mängel – das Team wurde informiert."}${r.resolved?"<br><b style=\"color:#08603d\">Störung erledigt – der Ladepunkt ist in der Kunden-App wieder frei.</b>":""}</p>
+    <p class="muted">${esc(cl.title)} · ${r.result==="ok"?"ohne Mängel":r.defects+" Mangel/Mängel – das Team wurde informiert."}${r.resolved?"<br><b style=\"color:var(--brand-dark)\">Störung erledigt – der Ladepunkt ist in der Kunden-App wieder frei.</b>":""}</p>
     <button class="btn" id="home">Zurück zum Standort</button></div>`;
   $("#home").onclick=homeView;
 }
 
+// Marke der Station für den Anmeldebildschirm (vor der Anmeldung)
+if(!S.auth&&station) api("brand",{station}).then(r=>applyBrand(r.brand)).catch(()=>{});
 if(S.auth) (station?homeView():projectsView()); else loginView();
 </script>
 </body>

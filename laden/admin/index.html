@@ -11,7 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
-:root{--bg:#f4f6f5;--card:#fff;--ink:#14201b;--muted:#5d6b65;--line:#e1e6e3;--brand:#0a8f5a;--brand-soft:#e3f4ec;--warn:#b42318;--warn-soft:#fdecea;--amber:#9a6700;--amber-soft:#fff6db;--orange:#F08C00}
+:root{--bg:#f4f6f5;--card:#fff;--ink:#14201b;--muted:#5d6b65;--line:#e1e6e3;--brand:#0a8f5a;--brand-soft:#e3f4ec;--brand-dark:#08603d;--brand-ink:#fff;--warn:#b42318;--warn-soft:#fdecea;--amber:#9a6700;--amber-soft:#fff6db;--orange:#F08C00}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit}
@@ -31,7 +31,7 @@ header .in{max-width:1180px;margin:0 auto;padding:10px 20px;min-height:57px;box-
 #nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;padding:9px 10px;border-radius:9px;color:#3c4a44;font-weight:600;font-size:14px;white-space:nowrap;cursor:pointer;line-height:1.2}
 #nav button .ni{width:20px;text-align:center;font-size:15px;flex:none}
 #nav button:hover{background:#f3f6f4}
-#nav button.on{background:var(--brand-soft);color:#08603d}
+#nav button.on{background:var(--brand-soft);color:var(--brand-dark)}
 body.authed{padding-left:232px}
 /* Feststehende Kopfbereiche (Titel, Filter, Kennzahlen) auf Listen-Seiten */
 .nb{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fff}.nb-chips{display:flex;gap:6px;overflow-x:auto;padding:10px 10px 8px;border-bottom:1px solid var(--line);scrollbar-width:none}.nb-chips button{flex:none;border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 11px;font-size:12.5px;cursor:pointer;white-space:nowrap;color:var(--ink)}.nb-chips button.on{background:var(--brand-soft);border-color:var(--brand);color:var(--brand);font-weight:600}
@@ -89,12 +89,12 @@ h2{font-size:16px;margin:0 0 12px}
 .btn:disabled{opacity:.5}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .pcard{cursor:pointer;transition:box-shadow .15s}
-.newtile{border:2px dashed #b9d9c8;background:#f7fbf9;color:#08603d;font-weight:700;font-size:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:160px;width:100%}
+.newtile{border:2px dashed #b9d9c8;background:#f7fbf9;color:var(--brand-dark);font-weight:700;font-size:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:160px;width:100%}
 .newtile span{font-size:30px;line-height:1}
 .newtile:hover{background:var(--brand-soft)}
 .pcard:hover{box-shadow:0 4px 14px rgba(0,0,0,.06)}
 .pid{font-size:22px;font-weight:800}
-.badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:var(--brand-soft);color:#08603d}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:var(--brand-soft);color:var(--brand-dark)}
 .badge.off{background:#eee;color:#777}
 .badge.warn{background:var(--warn-soft);color:var(--warn)}
 .badge.amber{background:var(--amber-soft);color:var(--amber)}
@@ -138,7 +138,7 @@ tr.click:hover td{background:#f8faf9}
 .login{max-width:380px;margin:80px auto}
 .seg{display:flex;border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{border:0;background:#fff;padding:8px 12px;font-weight:600;color:var(--muted);border-right:1px solid var(--line)}
-.seg button:last-child{border-right:0}.seg button.on{background:var(--brand-soft);color:#08603d}
+.seg button:last-child{border-right:0}.seg button.on{background:var(--brand-soft);color:var(--brand-dark)}
 .chev{color:var(--muted);width:20px}
 tr.click.open td{background:#f3f8f5}
 tr.akte td{background:#fafcfb;padding:0}
@@ -164,7 +164,7 @@ dt{color:var(--muted)}dd{margin:0}
 .dates{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .dates input[type=date]{width:auto;padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;font-size:13px}
 .dates .chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:5px 10px;font-size:12.5px;font-weight:600;color:var(--muted)}
-.dates .chip.on{border-color:var(--brand);background:var(--brand-soft);color:#08603d}
+.dates .chip.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-dark)}
 .howto-m summary{cursor:pointer;list-style:none;font-size:14.5px}
 .howto-m summary::-webkit-details-marker{display:none}
 .how-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px 18px;margin-top:12px;font-size:13.5px;line-height:1.5;color:#3c4a44}
@@ -225,9 +225,9 @@ table.mini{width:100%;font-size:13px}table.mini th{font-size:12px}
 .csec{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-top:10px;background:#fbfcfb}.csec>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.csec>summary::-webkit-details-marker{display:none}.csec>summary::before{content:"▸";color:var(--muted)}.csec[open]>summary::before{content:"▾"}.csec-b{margin-top:8px}
 .rl{display:inline-flex!important;gap:6px;align-items:center;font-size:14px;color:var(--ink);margin:0}.rl input{width:auto}
 .lk{margin-bottom:12px}.lk-r{display:block;padding:5px 0;border-bottom:1px solid #f0f2f1;font-size:13.5px;color:var(--ink);text-decoration:none}a.lk-r:hover{color:var(--brand)}
-.chain{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}.chain span{border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}.chain span.on{border-color:var(--brand);background:var(--brand-soft);color:#08603d;font-weight:700}
+.chain{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}.chain span{border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}.chain span.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-dark);font-weight:700}
 a.rec2{color:var(--ink);text-decoration:none}tr.inact td{opacity:.5}
-.badge.cat-kunden{background:#e8efff;color:#1d4ed8}.badge.cat-service{background:#e3f4ec;color:#08603d}.badge.cat-partner{background:#f3e8ff;color:#6b21a8}.badge.cat-lieferanten{background:#fff0dc;color:#9a5300}.badge.cat-behoerden{background:#fde0de;color:#b42318}
+.badge.cat-kunden{background:#e8efff;color:#1d4ed8}.badge.cat-service{background:#e3f4ec;color:var(--brand-dark)}.badge.cat-partner{background:#f3e8ff;color:#6b21a8}.badge.cat-lieferanten{background:#fff0dc;color:#9a5300}.badge.cat-behoerden{background:#fde0de;color:#b42318}
 th.rn,td.rn{width:34px;text-align:right;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;padding-right:4px!important}
 th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover{color:var(--ink)}th.s-asc::after{content:" ▲";font-size:10px}th.s-desc::after{content:" ▼";font-size:10px}
 .ed-top{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:16px;align-items:start}.ed-top>.card{margin-bottom:16px}.ed-media{grid-template-columns:minmax(0,1fr) 230px}
@@ -254,7 +254,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .kpi.link:hover{border-color:var(--brand);box-shadow:0 4px 14px rgba(0,0,0,.06)}
 .itl{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
 .tl-head{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:12px}
-.tl-big{font-size:18px}.tl-big b{font-size:22px}.tl-big.ok b{color:#08603d}.tl-big.open b{color:#b42318}
+.tl-big{font-size:18px}.tl-big b{font-size:22px}.tl-big.ok b{color:var(--brand-dark)}.tl-big.open b{color:#b42318}
 .tl-sub{color:var(--muted);font-size:13px}
 .tl-bar{position:relative;height:14px;background:#eef2f0;border-radius:7px;margin:10px 8px 4px}
 .tl-bar .seg{position:absolute;top:0;bottom:0;border-radius:7px}
@@ -269,7 +269,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .tl-t{color:var(--muted);font-variant-numeric:tabular-nums}.tl-d{color:var(--muted);font-size:12px}
 .cust-box{background:#f3f8ff;border:1px solid #cfe0f7;border-radius:10px;padding:10px 12px;margin:10px 0}
 .cust-box a{font-weight:700}
-.chk-ok{color:#08603d;font-weight:600}.chk-bad{color:#b42318;font-weight:600}.chk-q{color:#9a6700;font-weight:600}
+.chk-ok{color:var(--brand-dark);font-weight:600}.chk-bad{color:#b42318;font-weight:600}.chk-q{color:#9a6700;font-weight:600}
 .cards-ed .crow{display:grid;grid-template-columns:1.6fr 1fr 125px 36px;gap:8px;margin-bottom:6px}
 .chip-c{display:inline-block;font-size:11.5px;border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin:1px 2px 1px 0;font-family:ui-monospace,Menlo,monospace}
 .chip-c.gesperrt{border-color:#f3c1bc;color:#b42318}.chip-c.unbekannt{border-color:#f0d9a0;color:#9a6700}
@@ -428,7 +428,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 <body>
 <header><div class="in">
   <button class="navbtn hidden" id="navBtn" aria-label="Menü öffnen" title="Menü">☰</button>
-  <div class="logo"><svg viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg>HAPPY CHARGING Support <small>Betreiber</small></div>
+  <div class="logo"><svg class="brand-bolt" viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg><span id="brandTop">HAPPY CHARGING Support</span> <small>Betreiber</small></div>
   <div class="curT" id="curT"></div>
 
   <div class="sp"></div>
@@ -438,7 +438,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
   <button class="btn ghost sm hidden" id="logout">Abmelden</button>
 </div></header>
 <div id="navBg" class="navbg"></div>
-<nav id="nav" class="hidden" aria-label="Hauptmenü"><div class="nhead"><svg viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg><b>HAPPY CHARGING</b><button class="nclose" id="navX" aria-label="Menü schließen">✕</button></div><button class="on" data-v="overview"><span class="ni">📊</span>Übersicht</button><div class="ng">Betrieb</div><button data-v="projects"><span class="ni">📍</span>Projekte</button><button data-v="incidents"><span class="ni">⚡</span>Störungen</button><button data-v="defects"><span class="ni">🛠️</span>Mängel</button><button data-v="tickets"><span class="ni">📱</span>QR-Code-Aufrufe</button><div class="ng">Service & Aufträge</div><button data-v="termine"><span class="ni">📅</span>Termine</button><button data-v="field"><span class="ni">✅</span>Maintenance & Actions</button><button data-v="market"><span class="ni">🤝</span>Auftragsbörse</button><button data-v="park"><span class="ni">🅿️</span>Parken & Laden</button><div class="ng">Kontakte</div><button data-v="customers"><span class="ni">👥</span>Kontakte</button><div class="ng">System</div><button data-v="sim"><span class="ni">🧪</span>Simulation</button><button data-v="settings"><span class="ni">⚙️</span>Einstellungen</button></nav>
+<nav id="nav" class="hidden" aria-label="Hauptmenü"><div class="nhead"><svg class="brand-bolt" viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg><b id="brandNav">HAPPY CHARGING</b><button class="nclose" id="navX" aria-label="Menü schließen">✕</button></div><button class="on" data-v="overview"><span class="ni">📊</span>Übersicht</button><div class="ng">Betrieb</div><button data-v="projects"><span class="ni">📍</span>Projekte</button><button data-v="incidents"><span class="ni">⚡</span>Störungen</button><button data-v="defects"><span class="ni">🛠️</span>Mängel</button><button data-v="tickets"><span class="ni">📱</span>QR-Code-Aufrufe</button><div class="ng">Service & Aufträge</div><button data-v="termine"><span class="ni">📅</span>Termine</button><button data-v="field"><span class="ni">✅</span>Maintenance & Actions</button><button data-v="market"><span class="ni">🤝</span>Auftragsbörse</button><button data-v="park"><span class="ni">🅿️</span>Parken & Laden</button><div class="ng">Kontakte</div><button data-v="customers"><span class="ni">👥</span>Kontakte</button><div class="ng">System</div><button data-v="sim"><span class="ni">🧪</span>Simulation</button><button data-v="settings"><span class="ni">⚙️</span>Einstellungen</button></nav>
 <div class="wrap" id="main"></div>
 <div class="toast" id="toast"></div>
 
@@ -620,8 +620,22 @@ function setPwView(code){
 }
 function simTgPaint(){ const b=$("#simTg"); b.innerHTML=SIMSHOW?'🧪 <span class="t">SIM sichtbar</span>':'🧪 <span class="t">SIM</span>'; b.style.background=SIMSHOW?"var(--amber-soft)":""; b.style.borderColor=SIMSHOW?"#f0d9a0":""; }
 $("#simTg").onclick=()=>{ SIMSHOW=!SIMSHOW; try{ sessionStorage.setItem("hc_simshow",SIMSHOW?"1":"0"); }catch(e){} simTgPaint(); toast(SIMSHOW?"Simulationsdaten werden eingeblendet":"Simulationsdaten ausgeblendet"); const on=document.querySelector("#nav button.on"); go(on?on.dataset.v:"overview"); };
+/* ---------- Marke je Betreiber (Whitelabel) – Werte werden hier nochmals geprüft ---------- */
+let BRAND={name:"HAPPY CHARGING",color:"#0a8f5a",accent:"#F08C00",logo:null,hotline:"",hotline_hours:"",privacy_url:"",imprint_url:"",email:""};
+function hexMix(h,t,p){ const a=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)), b=[1,3,5].map(i=>parseInt(t.slice(i,i+2),16)); return "#"+a.map((v,i)=>Math.round(v+(b[i]-v)*p).toString(16).padStart(2,"0")).join(""); }
+function brandClean(b){ const hex=/^#[0-9a-f]{6}$/i, https=u=>typeof u==="string"&&/^https:\/\/[^\s"'<>]+$/.test(u)?u:"", t=(v,n)=>typeof v==="string"?v.replace(/[<>]/g,"").trim().slice(0,n):"";
+  return {name:t(b.name,60)||BRAND.name,color:hex.test(b.color||"")?b.color:BRAND.color,accent:hex.test(b.accent||"")?b.accent:BRAND.accent,logo:https(b.logo)||null,
+    hotline:t(b.hotline,40).replace(/[^\d+ ()/-]/g,""),hotline_hours:t(b.hotline_hours,60),privacy_url:https(b.privacy_url),imprint_url:https(b.imprint_url),email:t(b.email,200)}; }
+function applyBrandBase(b){ if(!b||typeof b!=="object") return false; BRAND=brandClean(b);
+  const r=document.documentElement.style, lum=[1,3,5].map(i=>parseInt(BRAND.color.slice(i,i+2),16)/255).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+  r.setProperty("--brand",BRAND.color); r.setProperty("--brand-soft",hexMix(BRAND.color,"#ffffff",.88)); r.setProperty("--brand-dark",hexMix(BRAND.color,"#000000",.4)); r.setProperty("--brand-ink",lum>.6?"#14201b":"#ffffff");
+  document.querySelectorAll("svg.bolt polygon, svg.brand-bolt polygon").forEach(p=>p.setAttribute("fill",BRAND.accent));
+  document.querySelectorAll("svg.bolt, svg.brand-bolt").forEach(s=>{ const nx=s.nextElementSibling; if(nx&&nx.classList&&nx.classList.contains("brand-logo")) nx.remove(); s.style.display=BRAND.logo?"none":"";
+    if(BRAND.logo){ const im=document.createElement("img"); im.className="brand-logo"; im.alt=""; im.src=BRAND.logo; im.style.cssText="height:26px;max-width:120px;object-fit:contain;vertical-align:middle;margin-right:6px"; s.after(im); } });
+  return true; }
+function applyBrand(b){ if(!applyBrandBase(b)) return; document.title=BRAND.name+" · Betreiber"; $("#brandTop").textContent=BRAND.name+" Support"; $("#brandNav").textContent=BRAND.name; }
 let ME={role:"admin"};
-async function loadMe(){ try{ ME=await api("me"); }catch(e){ ME={role:"admin"}; }
+async function loadMe(){ try{ ME=await api("me"); }catch(e){ ME={role:"admin"}; } if(ME.brand) applyBrand(ME.brand);
   const b=$("#meB"); b.textContent=(ME.user?(ME.user.name||ME.user.email):"Gemeinsamer Zugang")+" · "+(ME.role_label||ME.role); b.classList.remove("hidden");
   // Simulation nur für Administratoren; der Server prüft jede Aktion ohnehin selbst
   const sb=document.querySelector('#nav button[data-v="sim"]'); if(sb) sb.classList.toggle("hidden",ME.role!=="admin"); }
@@ -1216,7 +1230,7 @@ function renderQRs(){
     const W=1200, top=430, qs=900, H=top+qs+170, c=document.createElement("canvas"); c.width=W; c.height=H;
     const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,W,H); g.fillStyle="#000"; g.textAlign="center"; g.textBaseline="alphabetic";
     g.font="800 104px Inter, Arial, sans-serif"; g.fillText("LÄUFT ALLES?",W/2,165);
-    g.font="800 104px Inter, Arial, sans-serif"; g.fillText("HAPPY CHARGING",W/2,290);
+    g.font="800 104px Inter, Arial, sans-serif"; g.fillText(BRAND.name.toUpperCase(),W/2,290);
     g.font="500 54px Inter, Arial, sans-serif"; g.fillText("Scannen und LIVE-Feedback starten.",W/2,385);
     g.imageSmoothingEnabled=false; g.drawImage(q,(W-qs)/2,top,qs,qs);
     g.font="700 64px Inter, Arial, sans-serif"; g.fillText("Standort "+code,W/2,top+qs+110);
@@ -2599,7 +2613,10 @@ async function settingsView(){
     <p class="muted" style="margin:0 0 8px">${ME.user?`${esc(ME.user.name||"")} · ${esc(ME.user.email)}`:"Gemeinsamer Zugang (Passwort ohne E-Mail)"} · Rolle: <b>${esc(ME.role_label||ME.role)}</b> – ${esc(ROLE_HELP[ME.role]||"")}</p>
     ${ME.user?`<div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label>Aktuelles Passwort</label><input type="password" id="mo" autocomplete="current-password"></div>
       <div><label>Neues Passwort (mind. 10 Zeichen)</label><input type="password" id="mn" autocomplete="new-password"></div><button class="btn" id="mp">Ändern</button></div>`:""}</div>
-  ${isAdm?`<div class="card" style="max-width:720px;margin-top:14px"><div class="row"><h2 style="margin:0">Benutzer</h2><div class="sp"></div></div>
+  ${isAdm?`<div class="card" style="max-width:720px;margin-top:14px"><h2>Branding</h2>
+    <p class="muted" style="margin:6px 0 10px">Name, Farben, Logo und Kontakt erscheinen in der Kunden-App (QR-Code), der Service-App, im Dashboard und in den E-Mails.</p>
+    <div id="brBox" class="muted">Lade …</div></div>
+  <div class="card" style="max-width:720px;margin-top:14px"><div class="row"><h2 style="margin:0">Benutzer</h2><div class="sp"></div></div>
     <p class="muted" style="margin:6px 0 10px">Persönliche Zugänge mit Rolle. Neue Benutzer bekommen eine Einladung per E-Mail (7 Tage gültig) und legen ihr Passwort selbst fest.</p>
     <div id="uList" class="muted">Lade …</div>
     <form id="uNew" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
@@ -2617,7 +2634,34 @@ async function settingsView(){
   if(!isAdm) return;
   $("#sp").onclick=async()=>{ try{ await api("set_password",{old:$("#o").value,new:$("#n").value}); toast("Passwort geändert ✓"); $("#o").value=$("#n").value=""; }catch(e){ toast(e.message,true); } };
   $("#uNew").onsubmit=async e=>{ e.preventDefault(); try{ const r=await api("user_save",{user:{email:$("#uE").value,name:$("#uN").value,role:$("#uR").value}}); toast(r.mailed?"Einladung verschickt ✓":"Angelegt – Mail konnte nicht verschickt werden, bitte „Einladung erneut“",!r.mailed); $("#uE").value=$("#uN").value=""; usersLoad(roles); }catch(err){ toast(err.message,true); } };
-  usersLoad(roles); signupLoad();
+  usersLoad(roles); signupLoad(); brandLoad();
+}
+async function brandLoad(){ const box=$("#brBox"); if(!box) return; let b;
+  try{ b=(await api("brand_get")).brand; }catch(e){ box.textContent=e.message; return; }
+  box.classList.remove("muted");
+  const f=(k,l,ph,type="text")=>`<div><label>${l}</label><input data-b="${k}" type="${type}" value="${esc(b[k]||"")}" placeholder="${esc(ph||"")}"></div>`;
+  box.innerHTML=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
+      ${f("name","Name (Marke)","z. B. ZWEI STROM")}
+      <div><label>Hauptfarbe</label><div class="row" style="gap:6px"><input type="color" data-b="color" value="${esc(b.color)}" style="width:52px;padding:2px"><code class="muted" id="brC">${esc(b.color)}</code></div></div>
+      <div><label>Akzentfarbe (Blitz)</label><div class="row" style="gap:6px"><input type="color" data-b="accent" value="${esc(b.accent)}" style="width:52px;padding:2px"><code class="muted" id="brA">${esc(b.accent)}</code></div></div>
+      ${f("hotline","Hotline","+49 …","tel")}${f("hotline_hours","Erreichbarkeit","24/7 erreichbar")}${f("email","Kontakt-E-Mail","service@firma.de","email")}
+      ${f("website","Website","https://…","url")}${f("privacy_url","Datenschutz-Link","https://…","url")}${f("imprint_url","Impressum-Link","https://…","url")}</div>
+    <div class="row" style="gap:10px;margin-top:12px;align-items:center;flex-wrap:wrap"><div id="brLogo" style="height:44px;min-width:44px;display:flex;align-items:center">${b.logo?`<img src="${esc(b.logo)}" alt="Logo" style="height:40px;max-width:160px;object-fit:contain">`:`<span class="muted">Kein Logo – es wird der Blitz in der Akzentfarbe gezeigt</span>`}</div>
+      <label class="btn ghost sm" style="margin:0;cursor:pointer">Logo hochladen<input type="file" id="brF" accept="image/png,image/jpeg,image/webp" hidden></label>
+      ${b.logo?`<button class="btn ghost sm" id="brX" type="button">Logo entfernen</button>`:""}<span class="muted" style="font-size:12px">PNG, JPG oder WebP, max. 1 MB</span></div>
+    <div style="margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff" id="brPrev"></div>
+    <button class="btn" style="margin-top:12px" id="brS">Speichern</button>`;
+  const read=()=>{ const o={logo:b.logo}; box.querySelectorAll("[data-b]").forEach(i=>o[i.dataset.b]=i.value); return o; };
+  const prev=()=>{ const o=brandClean(read()), soft=hexMix(o.color,"#ffffff",.88);
+    $("#brC").textContent=o.color; $("#brA").textContent=o.accent;
+    $("#brPrev").innerHTML=`<div class="muted" style="font-size:12px;margin-bottom:6px">Vorschau Kunden-App</div><div style="display:flex;align-items:center;gap:6px;font-size:17px">${o.logo?`<img src="${esc(o.logo)}" style="height:24px;max-width:110px;object-fit:contain">`:`<svg viewBox="190 90 800 1000" style="width:20px;height:24px"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="${o.accent}"/></svg>`}<b>${esc(o.name)}</b> Support</div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><span style="background:${o.color};color:#fff;border-radius:10px;padding:8px 14px;font-weight:700">Störung melden</span><span style="background:${soft};border:1.5px solid ${o.color};border-radius:10px;padding:8px 14px">Ladepunkt 1</span><span style="border-radius:10px;padding:8px 14px;border:1px solid var(--line)">📞 ${esc(o.hotline||"–")}</span></div>`; };
+  box.querySelectorAll("[data-b]").forEach(i=>i.oninput=prev); prev();
+  $("#brS").onclick=async()=>{ try{ const r=await api("brand_save",{brand:read()}); applyBrand(r.brand); toast("Branding gespeichert ✓ – gilt sofort in allen Apps"); brandLoad(); }catch(e){ toast(e.message,true); } };
+  $("#brF").onchange=async e=>{ const file=e.target.files[0]; if(!file) return; if(file.size>1024*1024) return toast("Logo: höchstens 1 MB",true);
+    const data=await new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=rej; fr.readAsDataURL(file); });
+    try{ const r=await api("brand_logo",{data}); applyBrand(r.brand); toast("Logo gespeichert ✓"); brandLoad(); }catch(err){ toast(err.message,true); } };
+  if($("#brX")) $("#brX").onclick=async()=>{ try{ const r=await api("brand_save",{brand:{...read(),logo:null}}); applyBrand(r.brand); toast("Logo entfernt"); brandLoad(); }catch(e){ toast(e.message,true); } };
 }
 async function signupLoad(){ const box=$("#suBox"); if(!box) return; let c;
   try{ c=await api("signup_get"); }catch(e){ box.textContent=e.message; return; }
@@ -2859,7 +2903,7 @@ async function mkJob(id){
       return `<tr style="${b.status==="zurueckgezogen"||b.status==="abgelehnt"?"opacity:.5":""}"><td><b>${esc(p.company||"–")}</b><br><small class="muted">${esc(p.contact_name||"")} · ${esc(p.city||"")}<br>${esc(p.email||"")} ${esc(p.phone||"")}</small></td>
         <td><b>${b.price_type==="stunde"?mkEur(b.price)+"/h":mkEur(b.price)}</b><br><small class="muted">${b.price_type==="stunde"?(b.hours_est?"ca. "+b.hours_est+" h":"Stunden offen"):"pauschal"}</small>${b.note?`<div style="font-size:12px;max-width:240px;white-space:pre-wrap">${esc(b.note)}</div>`:""}</td>
         <td>${mkEur(est(b))}</td><td>${b.earliest_date?d2(b.earliest_date):"–"}</td><td>${mkStars(p.rating)}</td>
-        <td>${p.crefo_index!=null?`<b style="color:${p.crefo_index<=m.crefo_max?"#08603d":"#b42318"}">${p.crefo_index}</b><br><small class="muted">${p.crefo_checked_at?d2(p.crefo_checked_at):""}</small>`:"–"}</td>
+        <td>${p.crefo_index!=null?`<b style="color:${p.crefo_index<=m.crefo_max?"var(--brand-dark)":"#b42318"}">${p.crefo_index}</b><br><small class="muted">${p.crefo_checked_at?d2(p.crefo_checked_at):""}</small>`:"–"}</td>
         <td>${p.eligible.ok?'<span class="badge">✓ erfüllt</span>':`<span class="badge warn" title="${esc(p.eligible.why.join(" · "))}">✗ ${p.eligible.why.length} offen</span><div style="font-size:11.5px;color:var(--warn);max-width:200px">${esc(p.eligible.why.join(" · "))}</div>`}</td>
         <td>${open&&b.status==="abgegeben"?`<button class="btn sm" data-aw="${esc(b.id)}" data-el="${p.eligible.ok?1:0}">Zuschlag</button>`:`<span class="badge ${bs[1]}">${bs[0]}</span>`}</td></tr>`; }).join("")
       :`<tr><td colspan="8" class="muted">${open?"Noch keine Angebote.":"Keine Angebote."}</td></tr>`}</tbody></table></div>
@@ -2949,7 +2993,7 @@ async function mkProviders(){
       return `<tr class="click" data-id="${esc(p.id)}"><td><b>${esc(p.company)}</b><br><small class="muted">${esc(p.contact_name||"")} · ${esc([p.zip,p.city].filter(Boolean).join(" "))}<br>${esc(p.email)}</small></td>
         <td>${(p.categories||[]).map(c=>`<span class="badge off" style="margin:1px">${esc(r.cats[c]||c)}</span>`).join("")||"–"}</td>
         <td>${cv}/${(p.certs||[]).length} geprüft${(p.certs||[]).length>cv?' <span class="badge amber">neu</span>':""}</td>
-        <td>${p.crefo_index!=null?`<b style="color:${p.crefo_index<=r.crefo_max?"#08603d":"#b42318"}">${p.crefo_index}</b> <small class="muted">${p.crefo_checked_at?d2(p.crefo_checked_at):""}</small>`:`<small class="muted">${p.crefo_no?"Nr. "+esc(p.crefo_no):"–"}</small>`}</td>
+        <td>${p.crefo_index!=null?`<b style="color:${p.crefo_index<=r.crefo_max?"var(--brand-dark)":"#b42318"}">${p.crefo_index}</b> <small class="muted">${p.crefo_checked_at?d2(p.crefo_checked_at):""}</small>`:`<small class="muted">${p.crefo_no?"Nr. "+esc(p.crefo_no):"–"}</small>`}</td>
         <td>${mkStars(p.rating)}</td><td>${p.bids}${p.won?` · <b>${p.won} ✓</b>`:""}</td><td><span class="badge ${s[1]}">${s[0]}</span></td>
         <td>${p.eligible.ok?'<span class="badge">✓ ja</span>':`<span class="badge warn" title="${esc(p.eligible.why.join(" · "))}">✗ nein</span>`}</td></tr>`; }).join("")
       :`<tr><td colspan="8" class="muted">Keine Betriebe${MKT.pstatus?" in diesem Status":""}. Betriebe registrieren sich selbst über die <a href="../auftraege/" target="_blank" rel="noopener">öffentliche Seite</a>.</td></tr>`}</tbody></table></div>`;
@@ -3000,7 +3044,7 @@ async function sapi(action,payload={}){
 }
 let SIMV={cat:null,sc:"stoerung",station:"",max:150,run:null,after:0,log:[],loop:false,filter:"all"};
 const SIM_ROLE={kunde:["👤","Kunde"],dispo:["🗂","Disposition"],pruefer:["🔎","Prüfer"],anbieter:["🏢","Dienstleister"],field:["🔧","Service-App"],system:["⚙️","System"]};
-const SIM_KIND={think:["💭","Gedanke","#5d6b65"],action:["▶","Aktion","#14201b"],error:["⚠","Fehler","#b42318"],finding:["🐞","Befund","#9a6700"],done:["✅","Phase fertig","#08603d"],phase:["🎬","Phase","#1d4ed8"],info:["ℹ","Info","#5d6b65"],mail:["📧","Mail","#5d6b65"]};
+const SIM_KIND={think:["💭","Gedanke","#5d6b65"],action:["▶","Aktion","#14201b"],error:["⚠","Fehler","#b42318"],finding:["🐞","Befund","#9a6700"],done:["✅","Phase fertig","var(--brand-dark)"],phase:["🎬","Phase","#1d4ed8"],info:["ℹ","Info","#5d6b65"],mail:["📧","Mail","#5d6b65"]};
 const SIM_ST={laeuft:["läuft",""],pausiert:["pausiert","amber"],fertig:["fertig","off"],abgebrochen:["abgebrochen","off"],fehler:["Fehler","warn"]};
 async function simView(){
   SIMV.loop=false;

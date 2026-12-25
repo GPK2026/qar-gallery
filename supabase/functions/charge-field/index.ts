@@ -14,6 +14,7 @@
 // ════════════════════════════════════════════════════════════════════════
 import { createClient as Lt } from "npm:@supabase/supabase-js@2";
 import { adminContext, mayDo, denied } from "../_shared/admin-auth.ts";
+import { publicBrand } from "../_shared/brand.ts";
 const kt = [
     "https://qar.gallery",
     "https://www.qar.gallery",
@@ -380,7 +381,9 @@ EY",
     ),
     TENANT = await resolveTenant(iRaw, t),
     i = scopeTenant(iRaw, TENANT),
-    BRAND = (await iRaw.from("charge_tenants").select("brand").eq("id", TENANT).maybeSingle()).data?.brand?.name || "HAPPY CHARGING",
+    TROW = (await iRaw.from("charge_tenants").select("name,brand").eq("id", TENANT).maybeSingle()).data,
+    BRAND_OBJ = publicBrand(TROW?.brand, TROW?.name), // Marke für die App-Anzeige (Whitelabel Schritt 4)
+    BRAND = BRAND_OBJ.name,
     Et =
       (
         await iRaw.from("charge_support_config").select("key,value,tenant_id").in("tenant_id", [TENANT, "hc"]).in("key", [
@@ -981,6 +984,8 @@ p><p>${D((r.project_id || r.id) + (r.address ? " – " + r.address : ""))}</p></
       }
       return s({ ok: !0, ticketNo: _, kind: I ? "anliegen" : "mangel", ...(U ? { customerMail: U } : {}) });
     }
+    // Marke für den Anmeldebildschirm (Mandant aus der Station im QR-Code)
+    if ($ === "brand") return s({ brand: BRAND_OBJ });
     if ($ === "login") {
       if (be(`login:${He}`, 12, 15 * 6e4)) return s({ error: "Zu viele Versuche – bitte 15 Minuten warten." }, 429);
       const e = String(t.pin || "");
@@ -1013,10 +1018,19 @@ F\xFCr diesen Standort sind Sie nicht freigeschaltet.",
           403,
         );
       await iRaw.from("charge_field_staff").update({ last_login_at: new Date().toISOString() }).eq("id", r.id);
-      const c = Pt(JSON.stringify({ e: Date.now() + Ct, s: r.id }));
+      const c = Pt(JSON.stringify({ e: Date.now() + Ct, s: r.id })),
+        // Anmeldung ohne Station: Marke des Mandanten des Mitarbeiters
+        staffBrand =
+          r.tenant_id && r.tenant_id !== TENANT
+            ? await (async () => {
+                const { data: tr } = await iRaw.from("charge_tenants").select("name,brand").eq("id", r.tenant_id).maybeSingle();
+                return publicBrand(tr?.brand, tr?.name);
+              })()
+            : BRAND_OBJ;
       return s({
         token: c + "." + (await bt("charge-field-v1", c)),
         staff: { name: r.name, company: r.company, role: r.role, role_label: Z[r.role] || r.role },
+        brand: staffBrand,
       });
     }
     if (
@@ -2439,6 +2453,7 @@ finished_at",
           ? { count: n.stations.length }
           : await i.from("charge_stations").select("id", { count: "exact", head: !0 }).eq("active", !0);
       return s({
+        brand: BRAND_OBJ,
         appointments: q,
         project_count: C || 1,
         me: {

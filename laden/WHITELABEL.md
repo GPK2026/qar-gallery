@@ -9,7 +9,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | 1 | Mandanten im Datenmodell: `charge_tenants`, `tenant_id` auf allen 28 `charge_*`-Tabellen, Bestand = `hc` | ✅ live (25.12.2026) |
 | 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | ✅ fertig (25.12.2026): Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v19, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · globale Eindeutigkeit abgelöst + PINs plattformweit eindeutig ✅ |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ live inkl. Zugang beantragen (25.12.2026: charge-admin v16, -field v21, -market v11, -park v5, -sim v4) – Details unten |
-| 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | offen |
+| 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | ✅ im Repo + getestet (Auslieferung nach Freigabe) – Details unten |
 | 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
 
 ## Auftragsbörse: ein gemeinsamer Marktplatz (Entscheidung 25.12.2026)
@@ -67,3 +67,10 @@ Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
 - Ablauf sonst: Registrieren → Bestätigungsmail (24 Std.) → Administratoren werden benachrichtigt → Freigabe mit Rolle oder Ablehnung (Mail an den Antragsteller).
 - Schutz: gleiche Antwort für bestehende Adressen (Inhaber wird informiert, Passwort bleibt), Bestätigungscode taugt nicht zum Passwort-Setzen, Ratenbegrenzung, offene Anfragen können sich nicht anmelden.
 - Migration `20261226c` (Spalten approval, email_verified_at, approved_by/at, signup_note).
+
+## Branding je Betreiber (Schritt 4)
+- `charge_tenants.brand` (jsonb): Name, Hauptfarbe, Akzentfarbe, Logo, Hotline + Erreichbarkeit, Kontakt-E-Mail, Website, Datenschutz-/Impressum-Link.
+  Prüfung beim Speichern (`supabase/functions/_shared/brand.ts`): Farben nur `#rrggbb`, Links nur https, kein HTML; Logo nur PNG/JPG/WebP (kein SVG), max. 1 MB, im eigenen Speicherpfad `charge-public/brands/<mandant>-…`.
+- Pflege: Dashboard › Einstellungen › Branding (nur Administratoren), mit Live-Vorschau. Die Hotline wird zusätzlich als Einstellung `HOTLINE` gespeichert (Kunden-Mails, KI-Chat).
+- Anzeige: Kunden-App (Marke aus der Station), Service-App (Station bzw. Anmeldung), Dashboard (eigener Betreiber), E-Mails. Die Apps prüfen die Werte vor der Anzeige nochmals.
+- Auftragsbörse: bleibt Plattform-Marke, zeigt je Auftrag den Auftraggeber.

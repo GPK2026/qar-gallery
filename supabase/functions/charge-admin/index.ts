@@ -22,6 +22,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { adminContext, mayDo, denied, ROLES, hashPassword, verifyPassword, newCode, codeHash } from "../_shared/admin-auth.ts";
+import { cleanBrand, publicBrand } from "../_shared/brand.ts";
 
 const ORIGINS = ["https://qar.gallery", "https://www.qar.gallery", "http://localhost:3000", "http://localhost:8765"];
 const TOKEN_TTL_MS = 12 * 36e5;
@@ -128,11 +129,11 @@ function fixedMail(en: boolean, inc: any, st: any, brand: string) {
 }
 
 // wie bisher: in der Simulation gesperrt (Störungen/Kunden bearbeiten bleibt erlaubt – das spielt die Simulation durch)
-const SIM_BLOCKED = ["save", "delete", "set_password", "import_customers", "delete_customer", "upload_image", "delete_image", "set_hero", "update_ticket",
+const SIM_BLOCKED = ["brand_save", "brand_logo", "save", "delete", "set_password", "import_customers", "delete_customer", "upload_image", "delete_image", "set_hero", "update_ticket",
   "catalog_import", "catalog_delete"];
 const TICKET_STATUS = ["neu", "in_arbeit", "erledigt"];
 // Rollen: was jede Rolle darf (lesen) und was zusätzlich die Disposition darf; alles andere nur admin
-const READ_ACTIONS = ["me", "me_password", "catalog", "list", "sessions", "session", "incidents", "incident", "search", "overview", "customers", "customer", "list_images"];
+const READ_ACTIONS = ["me", "me_password", "brand_get", "catalog", "list", "sessions", "session", "incidents", "incident", "search", "overview", "customers", "customer", "list_images"];
 const DISPO_ACTIONS = ["update_ticket", "update_incident", "save_customer"];
 const EMAIL_RE = /^[^\s@]{1,100}@[^\s@]{1,100}\.[a-z]{2,}$/i;
 const DASH_URL = "https://qar.gallery/laden/admin/";
@@ -737,7 +738,7 @@ export async function handle(req: Request): Promise<Response> {
     // ── Benutzerkonten ────────────────────────────────────────────────
     if (action === "me") {
       const { data: tn } = await db.from("charge_tenants").select("id,name,brand").eq("id", T).maybeSingle();
-      return json({ tenant: T, tenant_name: tn?.name || null, brand: tn?.brand || null, role: ctx.role, role_label: ROLES[ctx.role],
+      return json({ tenant: T, tenant_name: tn?.name || null, brand: publicBrand(tn?.brand, tn?.name), role: ctx.role, role_label: ROLES[ctx.role],
         user: ctx.user, shared_login: !ctx.user, roles: ROLES });
     }
     if (action === "me_password") {
@@ -834,6 +835,52 @@ export async function handle(req: Request): Promise<Response> {
       if (!u) return json({ error: "Benutzer nicht gefunden" }, 404);
       await db.from("charge_admin_users").delete().eq("id", id).eq("tenant_id", T);
       return json({ ok: true });
+    }
+
+    // ── Branding (Whitelabel Schritt 4) ───────────────────────────────
+    if (action === "brand_get") {
+      const { data: tn } = await db.from("charge_tenants").select("name,brand").eq("id", T).maybeSingle();
+      const b0 = publicBrand(tn?.brand, tn?.name);
+      if (!tn?.brand?.hotline) b0.hotline = await cfg("HOTLINE"); // bisher nur als Einstellung gepflegt
+      return json({ brand: b0 });
+    }
+    if (action === "brand_save") {
+      const { data: tn } = await db.from("charge_tenants").select("brand").eq("id", T).maybeSingle();
+      const nb = cleanBrand(b.brand || {}, tn?.brand || {});
+      // Logo nur aus dem eigenen Speicherbereich (hochgeladen über brand_logo)
+      if (nb.logo && !nb.logo.includes(`/charge-public/brands/${T}-`)) nb.logo = tn?.brand?.logo || null;
+      const { error } = await db.from("charge_tenants").update({ brand: nb, updated_at: new Date().toISOString() }).eq("id", T);
+      if (error) throw new Error(error.message);
+      // Hotline wird auch von Kunden-Mails und KI-Chat (charge-support) gelesen
+      if (nb.hotline) {
+        const { data: ex } = await db.from("charge_support_config").select("key").eq("tenant_id", T).eq("key", "HOTLINE").maybeSingle();
+        ex ? await db.from("charge_support_config").update({ value: nb.hotline, updated_at: new Date().toISOString() }).eq("tenant_id", T).eq("key", "HOTLINE")
+          : await db.from("charge_support_config").insert({ tenant_id: T, key: "HOTLINE", value: nb.hotline, updated_at: new Date().toISOString() });
+      }
+      return json({ ok: true, brand: nb });
+    }
+    if (action === "brand_logo") {
+      // PNG/JPEG/WebP (kein SVG – könnte Skripte enthalten), max. 1 MB
+      const m = typeof b.data === "string" ? b.data.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/) : null;
+      if (!m) return json({ error: "Bitte ein Bild als PNG, JPG oder WebP" }, 400);
+      const raw = atob(m[2]);
+      if (raw.length > 1024 * 1024) return json({ error: "Logo: höchstens 1 MB" }, 400);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const sig = m[1] === "png" ? bytes[0] === 0x89 && bytes[1] === 0x50 : m[1] === "jpeg" ? bytes[0] === 0xff && bytes[1] === 0xd8 : raw.slice(8, 12) === "WEBP";
+      if (!sig) return json({ error: "Die Datei ist kein gültiges Bild" }, 400);
+      await db.storage.createBucket("charge-public", { public: true, fileSizeLimit: 4 * 1024 * 1024 }).catch(() => {});
+      const path = `brands/${T}-${crypto.randomUUID().slice(0, 8)}.${m[1] === "jpeg" ? "jpg" : m[1]}`;
+      const { error } = await db.storage.from("charge-public").upload(path, bytes, { contentType: `image/${m[1]}`, upsert: false, cacheControl: "86400" });
+      if (error) throw new Error(error.message);
+      const url = db.storage.from("charge-public").getPublicUrl(path).data.publicUrl;
+      const { data: tn } = await db.from("charge_tenants").select("brand").eq("id", T).maybeSingle();
+      const old = tn?.brand?.logo || "";
+      const nb = { ...cleanBrand({}, tn?.brand || {}), logo: url };
+      await db.from("charge_tenants").update({ brand: nb, updated_at: new Date().toISOString() }).eq("id", T);
+      const oldPath = old.split("/charge-public/")[1];
+      if (oldPath && oldPath.startsWith(`brands/${T}-`)) await db.storage.from("charge-public").remove([oldPath]).catch(() => {});
+      return json({ ok: true, logo: url, brand: nb });
     }
 
     // ── Gemeinsames Passwort ändern (Administrator) ───────────────────

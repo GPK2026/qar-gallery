@@ -214,7 +214,7 @@ function renderList(){
   if(!l.length){ $("#list").innerHTML=`<div class="empty">${S.jobs.length?"Keine Aufträge für diese Filter.":"Aktuell sind keine Aufträge ausgeschrieben. Registrierte Betriebe bekommen neue passende Aufträge per E-Mail."}</div>`; return; }
   $("#list").innerHTML=`<div class="small muted" style="margin:0 2px 8px">${l.length} offene${l.length===1?"r":""} Auftrag${l.length===1?"":"e"}</div><div class="jobs">${l.map(j=>`<div class="job" data-no="${esc(j.job_no)}">${starBtn(j)}
     <div class="no">${esc(j.job_no)}${j.source_label?" · "+esc(j.source_label):""}</div><div class="tt">${demoB(j)}${esc(S.reg?tt(j.title):j.activity)}</div>
-    <div class="meta"><span>📍 ${esc(j.location||"–")}</span>${S.reg&&j.category_label?`<span>🔧 ${esc(j.category_label)}</span>`:""}<span>📅 ${whenS(j)}</span>${j.recurring_days?`<span>🔁 alle ${j.recurring_days} Tage</span>`:""}<span title="Eingestellt am ${fmtDT(j.published_at)}">🕒 eingestellt ${ago(j.published_at)}</span></div>
+    <div class="meta">${j.operator?`<span title="Auftraggeber">🏢 ${esc(j.operator)}</span>`:""}<span>📍 ${esc(j.location||"–")}</span>${S.reg&&j.category_label?`<span>🔧 ${esc(j.category_label)}</span>`:""}<span>📅 ${whenS(j)}</span>${j.recurring_days?`<span>🔁 alle ${j.recurring_days} Tage</span>`:""}<span title="Eingestellt am ${fmtDT(j.published_at)}">🕒 eingestellt ${ago(j.published_at)}</span></div>
     ${S.reg?`<div>${(j.qualifications||[]).map(q=>`<span class="chip grey">${esc(q.l)}</span>`).join("")}${j.eligible_ok===false?`<span class="chip warn">Nachweise fehlen</span>`:j.eligible_ok?`<span class="chip">✓ Sie können anbieten</span>`:""}</div>`:""}
     <div class="foot"><span>⏳ Frist ${fmtD(j.bid_deadline)} <b>${left(j.bid_deadline)}</b></span>${S.reg?`<span class="muted">${j.bids} Angebot${j.bids===1?"":"e"}</span>`:`<span class="muted">🔒 Details nach Registrierung</span>`}</div></div>`).join("")}</div>`;
   $("#list").querySelectorAll(".job").forEach(c=>c.onclick=()=>{ location.hash=c.dataset.no; });
@@ -232,7 +232,7 @@ async function jobView(no){
   const j=r.job, full="description" in j, mb=r.my_bid;
   if(!S.token){ $("#jd").innerHTML=`<div class="card"><div class="small muted" style="font-family:ui-monospace,Menlo,monospace">${esc(j.job_no)}</div>
     <h1 style="margin-top:6px">${demoB(j)}${esc(j.activity||"Auftrag")}</h1>${isDemo(j)?`<div class="small muted">Demo-Ausschreibung zum Ausprobieren – es wird kein echter Auftrag vergeben.</div>`:""}
-    <dl class="dl" style="margin-top:12px"><dt>Ort</dt><dd>📍 ${esc(j.location||"–")}</dd>
+    <dl class="dl" style="margin-top:12px">${j.operator?`<dt>Auftraggeber</dt><dd>🏢 ${esc(j.operator)}</dd>`:""}<dt>Ort</dt><dd>📍 ${esc(j.location||"–")}</dd>
     <dt>${j.exec_at?"Ausführungstermin":"Zeitraum"}</dt><dd>${whenL(j)}${j.recurring_days?` · wiederkehrend alle ${j.recurring_days} Tage`:""}</dd>
     <dt>Angebotsfrist</dt><dd><b>${fmtDT(j.bid_deadline)}</b> <span class="muted">${left(j.bid_deadline)}</span></dd>
     <dt>Eingestellt</dt><dd>${fmtDT(j.published_at)} <span class="muted">(${ago(j.published_at)})</span></dd></dl></div>
@@ -241,7 +241,7 @@ async function jobView(no){
   const stat={offen:"",vergeben:mb?.status==="angenommen"?`<span class="chip">Zuschlag erhalten</span>`:`<span class="chip grey">vergeben</span>`,erledigt:`<span class="chip grey">erledigt</span>`}[j.status||"offen"]||"";
   $("#jd").innerHTML=`<div class="card"><div class="small muted" style="font-family:ui-monospace,Menlo,monospace">${esc(j.job_no)}${j.source_label?" · "+esc(j.source_label):""} ${stat}</div>
     <h1 style="margin-top:6px">${demoB(j)}${esc(tt(j.title))}${starBtn(j,true)}</h1>${isDemo(j)?`<div class="small muted">Demo-Ausschreibung zum Ausprobieren – es wird kein echter Auftrag vergeben.</div>`:""}
-    <dl class="dl" style="margin-top:12px"><dt>Ort</dt><dd>📍 ${esc(j.location||"–")}${r.site?` · <b>${esc(r.site.address||"")}</b>`:full?` <span class="small muted">(genaue Adresse nach Zuschlag)</span>`:""}</dd>
+    <dl class="dl" style="margin-top:12px">${j.operator?`<dt>Auftraggeber</dt><dd>🏢 ${esc(j.operator)}</dd>`:""}<dt>Ort</dt><dd>📍 ${esc(j.location||"–")}${r.site?` · <b>${esc(r.site.address||"")}</b>`:full?` <span class="small muted">(genaue Adresse nach Zuschlag)</span>`:""}</dd>
     ${j.category_label?`<dt>Gewerk</dt><dd>${esc(j.category_label)}</dd>`:""}
     <dt>${j.exec_at?"Ausführungstermin":"Zeitraum"}</dt><dd>${whenL(j)}${j.recurring_days?` · wiederkehrend alle ${j.recurring_days} Tage`:""}</dd>
     <dt>Angebotsfrist</dt><dd><b>${fmtDT(j.bid_deadline)}</b> <span class="muted">${left(j.bid_deadline)}</span></dd>
@@ -380,7 +380,7 @@ async function favView(){
   const st=j=>{ const open=j.status==="offen"&&(!j.bid_deadline||Date.parse(j.bid_deadline)>Date.now()); return j.my_bid?`<span class="chip">${j.my_bid.status==="angenommen"?"Zuschlag erhalten":j.my_bid.status==="abgegeben"?"Angebot abgegeben":"Angebot "+esc(j.my_bid.status)}</span>`:open?`<b>${left(j.bid_deadline)}</b>`:`<span class="chip grey">${j.status==="offen"?"Frist abgelaufen":esc(j.status)}</span>`; };
   $("#fl").innerHTML=`<div class="jobs">${r.items.map(j=>`<div class="job" data-no="${esc(j.job_no)}">${starBtn(j)}
     <div class="no">${esc(j.job_no)}${j.source_label?" · "+esc(j.source_label):""}</div><div class="tt">${demoB(j)}${esc(tt(j.title))}</div>
-    <div class="meta"><span>📍 ${esc(j.location||"–")}</span>${j.category_label?`<span>🔧 ${esc(j.category_label)}</span>`:""}<span>📅 ${whenS(j)}</span></div>
+    <div class="meta">${j.operator?`<span title="Auftraggeber">🏢 ${esc(j.operator)}</span>`:""}<span>📍 ${esc(j.location||"–")}</span>${j.category_label?`<span>🔧 ${esc(j.category_label)}</span>`:""}<span>📅 ${whenS(j)}</span></div>
     <div class="foot"><span>⏳ Frist ${fmtD(j.bid_deadline)}</span><span>${st(j)}</span></div></div>`).join("")}</div>`;
   $("#fl").querySelectorAll(".job").forEach(c=>c.onclick=()=>{ location.hash=c.dataset.no; });
   wireStars($("#fl"));

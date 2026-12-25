@@ -795,7 +795,13 @@ h nicht hinterlegt",
     const R = le(crypto.getRandomValues(new Uint8Array(8)).buffer);
     return { pin: u, pin_hash: R + "$" + (await Re(R + ":" + u)), pin_hint: "••" + u.slice(-2) };
   }
+  // Auftraggeber (Marke des Mandanten) – Mandanten sind nach preloadLinks im Zwischenspeicher
+  const opName = (s) => {
+    const t = TEN.get(s.tenant_id || PLATFORM);
+    return t?.brand?.name || t?.name || null;
+  };
   const Ze = (s) => ({
+      operator: opName(s),
       published_at: s.published_at,
       job_no: s.job_no,
       activity: h(s.title_public, 120) || be(s),
@@ -808,6 +814,7 @@ h nicht hinterlegt",
       bid_deadline: s.bid_deadline,
     }),
     ge = (s, S, u = 0) => ({
+      operator: opName(s),
       activity: h(s.title_public, 120) || be(s),
       id: s.id,
       job_no: s.job_no,
