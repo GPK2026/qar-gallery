@@ -10,6 +10,7 @@ async function tok(label: string, payload: any) {
 }
 const exp = Date.now() + 36e5;
 const ADM_HC = await tok("charge-admin-v1", { e: exp }), ADM_T2 = await tok("charge-admin-v1", { e: exp, t: "t2" });
+tables.charge_tenants = [{ id: "hc", name: "Happy Charging", active: true, status: "active", shared_login: true }, { id: "t2", name: "Zwei", active: true, status: "active", shared_login: true }];
 tables.charge_support_config = [];
 tables.charge_stations = [
   { id: "HC-ST1", tenant_id: "hc", project_id: "P1", active: true },

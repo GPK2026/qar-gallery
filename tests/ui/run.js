@@ -5,6 +5,7 @@
 //   1. Rundgang Demo-Modus (Handy + Desktop): alle Tabs, Fahrzeugakte, Gesuche
 //   2. Chat im echten Modus: läuft nur über pcn-data, keine Tabellenzugriffe
 //   3. Admin-Konsole: lädt alles über pcn-data → adminRest
+//   4. Lade-Plattform: Kunden-App, Service-App, Auftragsbörse, Dashboard laden fehlerfrei
 //
 // Aufruf: node tests/ui/run.js   (Screenshots bei Fehlern in tests/ui/out/)
 const http = require("http");
@@ -197,6 +198,40 @@ async function adminConsole(browser, base) {
   await p.close();
 }
 
+// 4. Lade-Plattform: alle vier Apps laden ohne Skriptfehler und zeigen ihren Einstieg
+//    (Server-Antworten simuliert; das Dashboard zusätzlich angemeldet mit Plattform-Rechten)
+async function chargeApps(browser, base) {
+  const me = { role: "admin", role_label: "Administrator", user: { id: "u", email: "a@b.example", name: "Test" }, roles: { admin: "Administrator", dispo: "Disposition", viewer: "Nur lesen" },
+    platform: true, tenant_status: "active", shared_login_allowed: true, brand: { name: "TEST STROM", color: "#1d4ed8", accent: "#e11d48" } };
+  const fake = (a) => a === "login" ? { token: "a.b" } : a === "me" ? me : a === "station" ? { station: { id: "T-1", project_id: "T-1", connectors: [{ n: 1, t: "CCS" }], chargers: [], incidents: [], brand: me.brand } }
+    : a === "brand" ? { brand: me.brand } : a === "jobs" ? { jobs: [], registered: false, certs: {}, cats: {} } : a === "pf_tenants" ? { tenants: [] } : a === "users_list" ? { users: [] }
+    : a === "signup_get" ? { enabled: false, domains: [], link: "x" } : a === "brand_get" ? { brand: me.brand } : { stations: [], incidents: [], sessions: [], items: [], defects: [], jobs: [] };
+  const apps = [["/laden/#T-1", "#brandName", "Kunden-App"], ["/laden/service/#T-1", "#brandT", "Service-App"], ["/laden/auftraege/", "#home", "Auftragsbörse"], ["/laden/admin/", "#lf", "Dashboard"]];
+  for (const [url, sel, label] of apps) {
+    const p = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    const errs = []; p.on("pageerror", (e) => errs.push(String(e).slice(0, 200)));
+    await p.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (r) => r.fulfill({ status: 200, contentType: "text/plain", body: "" }));
+    await p.route(/supabase\.co\/functions\/v1\//, (r) => { const a = JSON.parse(r.request().postData() || "{}").action; r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fake(a)) }); });
+    await p.goto(base + url, { waitUntil: "domcontentloaded" });
+    const shown = await p.waitForSelector(sel, { timeout: 8000 }).then(() => true).catch(() => false);
+    ok(shown, `${label}: Einstieg sichtbar (${sel})`);
+    if (label === "Kunden-App" || label === "Service-App") {
+      await p.waitForTimeout(600);
+      ok(/TEST STROM/.test(await p.textContent(sel)), `${label}: Marke des Betreibers übernommen`);
+    }
+    if (label === "Dashboard" && shown) {
+      await p.fill("#pw", "x"); await p.click("#lf button.btn"); await p.waitForTimeout(800);
+      const view = async (v) => { await p.evaluate((x) => go(x), v).catch((e) => errs.push(String(e))); await p.waitForTimeout(500); };
+      await view("overview");
+      await view("settings"); ok(!!(await p.$("#brBox")), "Dashboard: Einstellungen mit Branding öffnen sich");
+      await view("platform"); ok(!!(await p.$("#pfList")), "Dashboard: Plattform-Verwaltung öffnet sich");
+    }
+    ok(errs.length === 0, `${label}: keine JS-Fehler${errs.length ? " — " + errs.slice(0, 3).join(" | ") : ""}`);
+    if (errs.length || !shown) await p.screenshot({ path: path.join(OUT, "laden-" + label.replace(/\W+/g, "_") + ".png") }).catch(() => {});
+    await p.close();
+  }
+}
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const srv = await serve();
@@ -207,6 +242,7 @@ async function adminConsole(browser, base) {
     await demoTour(browser, base, { width: 1440, height: 900 }, "Desktop");
     await chatReal(browser, base);
     await adminConsole(browser, base);
+    await chargeApps(browser, base);
   } catch (e) {
     failed++; console.log("✗ Abbruch: " + String(e.message || e).slice(0, 300));
   } finally {

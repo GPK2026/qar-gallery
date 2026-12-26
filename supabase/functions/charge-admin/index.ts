@@ -67,14 +67,14 @@ async function issueToken(tenant: string, user?: string) {
   return payload + "." + await hmac("charge-admin-v1:", payload);
 }
 // → Nutzlast { t: Mandant, u?: Benutzer } oder null
-async function verifyToken(tok: unknown): Promise<{ t: string; u?: string } | null> {
+async function verifyToken(tok: unknown): Promise<{ t: string; u?: string; s?: number } | null> {
   if (typeof tok !== "string" || !tok.includes(".") || tok.length > 400) return null;
   const [payload, sig] = tok.split(".");
   if (!safeEqual(sig, await hmac("charge-admin-v1:", payload))) return null;
   try {
     const p = JSON.parse(unb64u(payload));
     if (!(p.e > Date.now())) return null;
-    return { t: typeof p.t === "string" && TENANT_RE.test(p.t) ? p.t : DEFAULT_TENANT, ...(typeof p.u === "string" ? { u: p.u } : {}) };
+    return { t: typeof p.t === "string" && TENANT_RE.test(p.t) ? p.t : DEFAULT_TENANT, ...(typeof p.u === "string" ? { u: p.u } : {}), ...(p.s ? { s: 1 } : {}) };
   } catch { return null; }
 }
 // Simulations-Token (ausgestellt von charge-sim)
@@ -133,6 +133,7 @@ const SIM_BLOCKED = ["brand_save", "brand_logo", "save", "delete", "set_password
   "catalog_import", "catalog_delete"];
 const TICKET_STATUS = ["neu", "in_arbeit", "erledigt"];
 // Rollen: was jede Rolle darf (lesen) und was zusätzlich die Disposition darf; alles andere nur admin
+const TRIAL_STATIONS = 3; // Testmodus: höchstens so viele Standorte
 const READ_ACTIONS = ["me", "me_password", "brand_get", "catalog", "list", "sessions", "session", "incidents", "incident", "search", "overview", "customers", "customer", "list_images"];
 const DISPO_ACTIONS = ["update_ticket", "update_incident", "save_customer"];
 const EMAIL_RE = /^[^\s@]{1,100}@[^\s@]{1,100}\.[a-z]{2,}$/i;
@@ -228,8 +229,8 @@ export async function handle(req: Request): Promise<Response> {
       if (!u || !okPw || u.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
       if (u.approval === "pending")
         return json({ error: u.email_verified_at ? "Ihr Konto wartet noch auf die Freigabe durch einen Administrator." : "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse (Link in der Mail).", pending: true }, 403);
-      const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", u.tenant_id).maybeSingle();
-      if (!tn || tn.active === false) return json({ error: "E-Mail oder Passwort falsch" }, 401);
+      const { data: tn } = await db.from("charge_tenants").select("id,active,status").eq("id", u.tenant_id).maybeSingle();
+      if (!tn || tn.active === false || tn.status === "suspended") return json({ error: "E-Mail oder Passwort falsch" }, 401);
       await db.from("charge_admin_users").update({ last_login_at: new Date().toISOString() }).eq("id", u.id);
       return json({ token: await issueToken(u.tenant_id, u.id), tenant: u.tenant_id, role: u.role, name: u.name });
     }
@@ -319,6 +320,16 @@ export async function handle(req: Request): Promise<Response> {
       if (uErr) throw new Error(uErr.message);
       if (!u || u.approval !== "pending" || u.email_verified_at || !u.invite_expires || Date.parse(u.invite_expires) < Date.now())
         return json({ error: "Link ungültig oder abgelaufen" }, 400);
+      const { data: ut } = await db.from("charge_tenants").select("id,name,active,signup_source,contact_email").eq("id", u.tenant_id).maybeSingle();
+      if (ut && ut.signup_source === "self" && ut.active === false) {
+        // neuer Betreiber (Selbst-Registrierung): nach Bestätigung sofort im Testmodus nutzbar
+        const now = new Date().toISOString();
+        await db.from("charge_tenants").update({ active: true, status: "trial", market_mode: "intern", updated_at: now }).eq("id", ut.id);
+        await db.from("charge_admin_users").update({ email_verified_at: now, invite_hash: null, invite_expires: null, approval: "ok", role: "admin", approved_at: now, last_login_at: now, updated_at: now }).eq("id", u.id);
+        await notifyAdmins(db, DEFAULT_TENANT, `Neuer Betreiber im Testmodus: ${ut.name}`, simpleMail("HAPPY CHARGING", "Neuer Betreiber hat sich registriert",
+          `<b>${esc(ut.name)}</b> (Kennung <code>${esc(ut.id)}</code>) – ${esc(u.name || "")}, ${esc(u.email)}${u.signup_note ? `<br>Nachricht: ${esc(u.signup_note)}` : ""}<br><br>Der Betreiber nutzt das Dashboard jetzt im <b>Testmodus</b> (max. ${TRIAL_STATIONS} Standorte, nicht an der Auftragsbörse). Freischalten oder sperren unter Plattform.`, DASH_URL, "Zur Plattform-Verwaltung"));
+        return json({ ok: true, approved: true, token: await issueToken(ut.id, u.id), tenant: ut.id, role: "admin", name: u.name, trial: true });
+      }
       const cfgT = await signupCfg(db, u.tenant_id);
       const auto = cfgT.enabled && cfgT.domains.includes(u.email.split("@")[1]);
       const now = new Date().toISOString();
@@ -336,11 +347,53 @@ export async function handle(req: Request): Promise<Response> {
       return json({ ok: true, approved: false, message: "Danke – Ihre E-Mail ist bestätigt. Ein Administrator prüft Ihren Zugang; Sie erhalten eine E-Mail, sobald er freigegeben ist." });
     }
 
+    if (action === "operator_signup") {
+      // neue Betreiber registrieren sich selbst; nutzbar nach E-Mail-Bestätigung (Testmodus)
+      if (limited(`opsignup:${ip}`, 3)) return json({ error: "Zu viele Registrierungen – bitte später erneut." }, 429);
+      const company = str(b.company, 80);
+      const name = str(b.name, 120);
+      const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+      const pw = String(b.password || "");
+      if (!company || company.length < 2) return json({ error: "Bitte den Firmennamen angeben" }, 400);
+      if (!name) return json({ error: "Bitte Ihren Namen angeben" }, 400);
+      if (!EMAIL_RE.test(email)) return json({ error: "Bitte eine gültige E-Mail angeben" }, 400);
+      if (pw.length < 10) return json({ error: "Passwort: mindestens 10 Zeichen" }, 400);
+      if (!b.accept) return json({ error: "Bitte die Nutzungsbedingungen bestätigen" }, 400);
+      const done = { ok: true, message: "Fast geschafft: Bitte bestätigen Sie Ihre E-Mail-Adresse über den Link, den wir Ihnen geschickt haben (24 Std. gültig). Danach können Sie direkt loslegen." };
+      const { data: ex, error: exErr } = await db.from("charge_admin_users").select("id,tenant_id,approval,email_verified_at").eq("email", email).maybeSingle();
+      if (exErr) throw new Error(exErr.message);
+      if (ex) {
+        const { data: et } = await db.from("charge_tenants").select("signup_source,active").eq("id", ex.tenant_id).maybeSingle();
+        if (!(ex.approval === "pending" && !ex.email_verified_at && et?.signup_source === "self" && et.active === false)) {
+          await plainMail(db, ex.tenant_id, email, "Ihr Dashboard-Konto", simpleMail("HAPPY CHARGING", "Sie haben bereits ein Konto",
+            "Mit Ihrer E-Mail-Adresse wurde versucht, einen neuen Betreiber anzulegen. Sie haben bereits ein Konto – falls Sie Ihr Passwort nicht mehr wissen, nutzen Sie „Passwort vergessen“.", DASH_URL, "Zur Anmeldung"));
+          return json(done);
+        }
+        // unbestätigte frühere Registrierung ersetzen
+        await db.from("charge_admin_users").delete().eq("id", ex.id);
+        await db.from("charge_tenants").delete().eq("id", ex.tenant_id).eq("active", false).eq("signup_source", "self");
+      }
+      const slug = company.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 20) || "betreiber";
+      const tid = `${/^[a-z0-9]/.test(slug) ? slug : "b-" + slug}-${crypto.randomUUID().slice(0, 4)}`.slice(0, 31);
+      const { error: tErr } = await db.from("charge_tenants").insert({ id: tid, name: company, brand: { name: company.toUpperCase().slice(0, 60) }, active: false, status: "trial",
+        market_mode: "intern", shared_login: false, contact_email: email, signup_source: "self", notes: str(b.note, 300) });
+      if (tErr) throw new Error(tErr.message);
+      const c = await newCode();
+      const { error: uErr } = await db.from("charge_admin_users").insert({ tenant_id: tid, email, name, role: "admin", active: true, approval: "pending", pw_hash: await hashPassword(pw),
+        invite_hash: c.hash, invite_expires: new Date(Date.now() + 24 * 36e5).toISOString(), signup_note: str(b.note, 300) });
+      if (uErr) { await db.from("charge_tenants").delete().eq("id", tid); throw new Error(uErr.message); }
+      await plainMail(db, DEFAULT_TENANT, email, "Bitte bestätigen Sie Ihre E-Mail-Adresse", simpleMail("HAPPY CHARGING", `Willkommen, ${name}!`,
+        `Bitte bestätigen Sie Ihre E-Mail-Adresse, um das Betreiber-Dashboard für <b>${esc(company)}</b> zu starten. Sie testen zunächst mit bis zu ${TRIAL_STATIONS} Standorten; für den vollen Betrieb schalten wir Sie frei.`,
+        `${DASH_URL}#verify=${c.code}`, "E-Mail bestätigen und loslegen"));
+      return json(done);
+    }
+
     if (action === "login") {
       const tenant = typeof b.tenant === "string" && TENANT_RE.test(b.tenant) ? b.tenant : DEFAULT_TENANT;
       if (limited(`login:${ip}`, 10)) return json({ error: "Zu viele Anmeldeversuche – bitte später erneut." }, 429);
-      const { data: tn } = await db.from("charge_tenants").select("id,active").eq("id", tenant).maybeSingle();
-      if (!tn || tn.active === false) return json({ error: "Passwort falsch" }, 401);
+      const { data: tn } = await db.from("charge_tenants").select("id,active,status,shared_login").eq("id", tenant).maybeSingle();
+      if (!tn || tn.active === false || tn.status === "suspended") return json({ error: "Passwort falsch" }, 401);
+      if (tn.shared_login === false) return json({ error: "Der gemeinsame Zugang ist abgeschaltet – bitte mit E-Mail und persönlichem Passwort anmelden." }, 401);
       if (!(await checkPassword(db, tenant, b.password))) return json({ error: "Passwort falsch" }, 401);
       return json({ token: await issueToken(tenant), tenant, role: "admin" });
     }
@@ -468,6 +521,11 @@ export async function handle(req: Request): Promise<Response> {
         error = r.error;
         if (!error && !(r.data || []).length) return json({ error: "Projekt nicht gefunden" }, 404);
       } else {
+        if (ctx.tenant.status === "trial") {
+          const { data: cnt } = await T_("charge_stations").select("id").eq("tenant_id", T);
+          if ((cnt || []).length >= TRIAL_STATIONS)
+            return json({ error: `Im Testmodus sind höchstens ${TRIAL_STATIONS} Standorte möglich – für mehr bitte die Freischaltung anfragen.` }, 400);
+        }
         error = (await T_("charge_stations").insert({ ...row, tenant_id: T })).error;
       }
       if (error) return json({ error: /duplicate|unique/i.test(error.message) ? "Stations- oder Projekt-ID ist schon vergeben" : error.message }, 400);
@@ -739,7 +797,8 @@ export async function handle(req: Request): Promise<Response> {
     if (action === "me") {
       const { data: tn } = await db.from("charge_tenants").select("id,name,brand").eq("id", T).maybeSingle();
       return json({ tenant: T, tenant_name: tn?.name || null, brand: publicBrand(tn?.brand, tn?.name), role: ctx.role, role_label: ROLES[ctx.role],
-        user: ctx.user, shared_login: !ctx.user, roles: ROLES });
+        user: ctx.user, shared_login: !ctx.user, roles: ROLES, platform: ctx.platform, tenant_status: ctx.tenant.status,
+        shared_login_allowed: ctx.tenant.shared_login, trial_station_limit: TRIAL_STATIONS });
     }
     if (action === "me_password") {
       if (!ctx.user) return json({ error: "Nur für persönliche Konten – das gemeinsame Passwort ändert ein Administrator unten." }, 400);
@@ -881,6 +940,79 @@ export async function handle(req: Request): Promise<Response> {
       const oldPath = old.split("/charge-public/")[1];
       if (oldPath && oldPath.startsWith(`brands/${T}-`)) await db.storage.from("charge-public").remove([oldPath]).catch(() => {});
       return json({ ok: true, logo: url, brand: nb });
+    }
+
+    // ── Gemeinsamer Zugang an/aus (Administrator mit persönlichem Konto) ──
+    if (action === "shared_login_set") {
+      if (!ctx.user) return json({ error: "Bitte mit Ihrem persönlichen Administrator-Konto anmelden, um den gemeinsamen Zugang abzuschalten – sonst sperren Sie sich aus." }, 400);
+      await db.from("charge_tenants").update({ shared_login: !!b.enabled, updated_at: new Date().toISOString() }).eq("id", T);
+      return json({ ok: true, shared_login: !!b.enabled });
+    }
+
+    // ── Plattform-Verwaltung (nur Administratoren von Happy Charging) ──
+    if (action.startsWith("pf_")) {
+      if (!ctx.platform) return json(denied(ctx.role), 403);
+      if (action === "pf_tenants") {
+        const { data: ts } = await db.from("charge_tenants").select("id,name,brand,active,status,market_mode,shared_login,contact_email,notes,signup_source,created_at").order("created_at");
+        const { data: st } = await db.from("charge_stations").select("tenant_id");
+        const { data: us } = await db.from("charge_admin_users").select("tenant_id,role,approval,email,name,last_login_at");
+        return json({ tenants: (ts || []).map((t: any) => {
+          const users = (us || []).filter((u: any) => u.tenant_id === t.id);
+          return { ...t, unverified: t.signup_source === "self" && t.active === false, stations: (st || []).filter((x: any) => x.tenant_id === t.id).length,
+            users: users.length, admins: users.filter((u: any) => u.role === "admin" && u.approval !== "pending").map((u: any) => ({ email: u.email, name: u.name, last_login_at: u.last_login_at })),
+            last_login_at: users.map((u: any) => u.last_login_at).filter(Boolean).sort().pop() || null };
+        }) });
+      }
+      if (action === "pf_tenant_save") {
+        const x = b.tenant || {};
+        const id = String(x.id || "").trim().toLowerCase();
+        if (!TENANT_RE.test(id)) return json({ error: "Kennung: 2–31 Zeichen, Kleinbuchstaben, Ziffern, Bindestrich" }, 400);
+        const status = ["trial", "active", "suspended"].includes(x.status) ? x.status : "active";
+        if (id === DEFAULT_TENANT && status !== "active") return json({ error: "Die Plattform selbst kann nicht gesperrt oder in den Testmodus gesetzt werden" }, 400);
+        const { data: ex } = await db.from("charge_tenants").select("*").eq("id", id).maybeSingle();
+        const row: any = { status, active: status !== "suspended", updated_at: new Date().toISOString(),
+          market_mode: status === "active" && x.market_mode === "connected" ? "connected" : "intern", notes: str(x.notes, 500) };
+        if (str(x.name, 80)) row.name = str(x.name, 80);
+        if (typeof x.shared_login === "boolean") row.shared_login = x.shared_login;
+        if (ex) {
+          if (ex.signup_source === "self" && ex.active === false) return json({ error: "Registrierung noch unbestätigt – der Betreiber muss zuerst seine E-Mail bestätigen" }, 400);
+          await db.from("charge_tenants").update(row).eq("id", id);
+          return json({ ok: true, created: false });
+        }
+        if (!row.name) return json({ error: "Bitte einen Namen angeben" }, 400);
+        const { error } = await db.from("charge_tenants").insert({ id, ...row, brand: { name: row.name.toUpperCase().slice(0, 60) }, signup_source: "platform", shared_login: false,
+          contact_email: EMAIL_RE.test(String(x.contact_email || "")) ? String(x.contact_email).toLowerCase() : null });
+        if (error) return json({ error: /duplicate|unique/i.test(error.message) ? "Diese Kennung ist schon vergeben" : error.message }, 400);
+        return json({ ok: true, created: true });
+      }
+      if (action === "pf_tenant_invite") {
+        // ersten (oder weiteren) Administrator eines Betreibers einladen
+        const id = String(b.id || "");
+        const { data: tn } = await db.from("charge_tenants").select("id,name,brand,active,signup_source").eq("id", id).maybeSingle();
+        if (!tn) return json({ error: "Betreiber nicht gefunden" }, 404);
+        const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+        if (!EMAIL_RE.test(email)) return json({ error: "Bitte eine gültige E-Mail angeben" }, 400);
+        const { data: ex } = await db.from("charge_admin_users").select("id").eq("email", email).maybeSingle();
+        if (ex) return json({ error: "Für diese E-Mail gibt es schon ein Konto" }, 400);
+        const c = await newCode();
+        const { error } = await db.from("charge_admin_users").insert({ tenant_id: id, email, name: str(b.name, 120), role: "admin", active: true, approval: "ok",
+          created_by: ctx.user?.id || null, invite_hash: c.hash, invite_expires: new Date(Date.now() + 7 * 864e5).toISOString() });
+        if (error) throw new Error(error.message);
+        const brand = tn.brand?.name || tn.name;
+        const mailed = await plainMail(db, id, email, `Einladung zum ${brand} Dashboard`, codeMail(brand, `Willkommen${str(b.name, 120) ? ", " + str(b.name, 120) : ""}!`,
+          `Für <b>${esc(tn.name)}</b> wurde ein Betreiber-Dashboard eingerichtet. Sie sind als <b>Administrator</b> eingetragen und können Standorte, Benutzer und Branding verwalten. Bitte legen Sie Ihr Passwort fest.`,
+          `${DASH_URL}#setpw=${c.code}`, "7 Tage"));
+        return json({ ok: true, mailed });
+      }
+      if (action === "pf_tenant_delete") {
+        // nur unbestätigte Selbst-Registrierungen (ohne Daten) – alles andere wird gesperrt, nicht gelöscht
+        const { data: tn } = await db.from("charge_tenants").select("id,active,signup_source").eq("id", String(b.id || "")).maybeSingle();
+        if (!tn || !(tn.signup_source === "self" && tn.active === false)) return json({ error: "Nur unbestätigte Registrierungen können gelöscht werden – sonst bitte sperren" }, 400);
+        await db.from("charge_admin_users").delete().eq("tenant_id", tn.id);
+        await db.from("charge_tenants").delete().eq("id", tn.id);
+        return json({ ok: true });
+      }
+      return json({ error: "Unbekannte Aktion" }, 400);
     }
 
     // ── Gemeinsames Passwort ändern (Administrator) ───────────────────

@@ -323,7 +323,7 @@ export const handle = async (req: Request) => {
       if (!locked) { const { data: r } = await db.from("charge_sim_runs").select("status").eq("id", id).maybeSingle(); return json({ busy: r?.status === "laeuft", status: r?.status || "unbekannt" }); }
       const run: any = locked; const st: any = run.state;
       const simTok = await makeToken("charge-sim-v1", { r: run.id });
-      const admTok = await makeToken("charge-admin-v1", {});
+      const admTok = await makeToken("charge-admin-v1", { s: 1 }); // interner Simulationszugang (gilt auch bei abgeschaltetem gemeinsamem Passwort)
       const model = (await cfg("SIM_MODEL")) || "claude-sonnet-5-5";
       const log = async (agent: string, role: string, kind: string, text: string, data: unknown = null) => { await db.from("charge_sim_log").insert({ run_id: run.id, agent, role, kind, text: String(text).slice(0, 4000), data }); };
       const call = async (fn: string, payload: Record<string, unknown>) => {

@@ -16,6 +16,7 @@ tables.charge_stations = [
   { id: "HC-ST1", tenant_id: "hc", project_id: "P1", active: true, connectors: [{ n: 1, charger: 1, evse: "DE*HC*E1" }], chargers: [{ n: 1, label: "HC Säule" }] },
   { id: "T2-ST1", tenant_id: "t2", project_id: "P1", active: true, connectors: [{ n: 1, charger: 1, evse: "DE*T2*E1" }], chargers: [{ n: 1, label: "T2 Säule" }] },
 ];
+tables.charge_tenants = [{ id: "hc", name: "Happy Charging", active: true, status: "active", shared_login: true }, { id: "t2", name: "Zwei", active: true, status: "active", shared_login: true }];
 tables.charge_park_sites = [site("HC-ST1", "hc"), site("T2-ST1", "t2")];
 tables.charge_support_config = [
   { tenant_id: "hc", key: "PARK_BACKEND_KEY_HASH", value: await sha("hcb_eins") },

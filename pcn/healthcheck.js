@@ -255,6 +255,10 @@ async function cleanupOldTestData() {
     v.status === 400 ? ok("Dashboard: ungültiger Bestätigungslink abgelehnt") : bad("Dashboard: ungültiger Bestätigungslink abgelehnt", v.error || "unerwartete Antwort");
     const g = await fn("charge-admin", { action: "register", email: "healthcheck@qar.invalid", name: "Health Check", password: "irgendwas-langes" });
     g.status === 400 ? ok("Dashboard: Registrierung ohne Freischaltung abgelehnt") : bad("Dashboard: Registrierung ohne Freischaltung abgelehnt", g.error || "unerwartete Antwort");
+    const pf = await fn("charge-admin", { action: "pf_tenants" });
+    pf.status === 401 ? ok("Plattform-Verwaltung: ohne Anmeldung gesperrt") : bad("Plattform-Verwaltung: ohne Anmeldung gesperrt", pf.error || "antwortet ohne Anmeldung");
+    const os = await fn("charge-admin", { action: "operator_signup", company: "Health Check", name: "HC", email: "healthcheck@qar.invalid", password: "kurz" });
+    os.status === 400 ? ok("Betreiber-Registrierung prüft Eingaben") : bad("Betreiber-Registrierung prüft Eingaben", os.error || "unerwartete Antwort");
   }
 
   // ── 2. Schreibtest an einem Wegwerf-Datensatz ──

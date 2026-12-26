@@ -16,18 +16,35 @@
 export const ROLES: Record<string, string> = { admin: "Administrator", dispo: "Disposition", viewer: "Nur lesen" };
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 
-export type AdminCtx = { role: string; user: { id: string; name: string | null; email: string; role: string } | null };
+export type AdminCtx = {
+  role: string;
+  user: { id: string; name: string | null; email: string; role: string } | null;
+  tenant: { id: string; status: string; shared_login: boolean };
+  platform: boolean; // Administrator der Plattform (Mandant hc, Rolle admin)
+};
+export const PLATFORM_TENANT = "hc";
 
 // p = geprüfte Token-Nutzlast (oder null). db = Client OHNE Mandantenfilter.
+// Prüft bei jeder Anfrage: Betreiber nicht gesperrt; gemeinsamer Zugang (Token ohne u) nur, wenn erlaubt;
+// persönliches Konto aktiv, freigegeben und beim richtigen Betreiber.
 export async function adminContext(db: any, p: any): Promise<AdminCtx | null> {
   if (!p) return null;
-  if (!p.u) return { role: "admin", user: null };
+  const tenant = typeof p.t === "string" ? p.t : PLATFORM_TENANT;
+  const { data: tn, error: tErr } = await db.from("charge_tenants").select("id,active,status,shared_login").eq("id", tenant).maybeSingle();
+  if (tErr) throw new Error("charge_tenants: " + tErr.message);
+  if (!tn || tn.active === false || tn.status === "suspended") return null;
+  const T = { id: tn.id, status: tn.status || "active", shared_login: tn.shared_login !== false };
+  if (!p.u) {
+    // gemeinsames Passwort bzw. ältere Sitzung; Simulations-Token (s) stellt nur der Server aus
+    if (!p.s && !T.shared_login) return null;
+    return { role: "admin", user: null, tenant: T, platform: tenant === PLATFORM_TENANT };
+  }
   if (typeof p.u !== "string" || !UUID_RE.test(p.u)) return null;
-  const tenant = typeof p.t === "string" ? p.t : "hc";
   const { data, error } = await db.from("charge_admin_users").select("id,tenant_id,name,email,role,active,approval").eq("id", p.u).maybeSingle();
   if (error) throw new Error("charge_admin_users: " + error.message); // Datenbankfehler nicht als „abgemeldet“ tarnen
   if (!data || data.active === false || (data.approval && data.approval !== "ok") || data.tenant_id !== tenant || !ROLES[data.role]) return null;
-  return { role: data.role, user: { id: data.id, name: data.name, email: data.email, role: data.role } };
+  return { role: data.role, user: { id: data.id, name: data.name, email: data.email, role: data.role }, tenant: T,
+    platform: tenant === PLATFORM_TENANT && data.role === "admin" };
 }
 
 // read: Aktionen, die jede Rolle darf; dispo: zusätzlich für Disposition. Alles andere nur admin.

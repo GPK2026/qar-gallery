@@ -438,7 +438,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
   <button class="btn ghost sm hidden" id="logout">Abmelden</button>
 </div></header>
 <div id="navBg" class="navbg"></div>
-<nav id="nav" class="hidden" aria-label="Hauptmenü"><div class="nhead"><svg class="brand-bolt" viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg><b id="brandNav">HAPPY CHARGING</b><button class="nclose" id="navX" aria-label="Menü schließen">✕</button></div><button class="on" data-v="overview"><span class="ni">📊</span>Übersicht</button><div class="ng">Betrieb</div><button data-v="projects"><span class="ni">📍</span>Projekte</button><button data-v="incidents"><span class="ni">⚡</span>Störungen</button><button data-v="defects"><span class="ni">🛠️</span>Mängel</button><button data-v="tickets"><span class="ni">📱</span>QR-Code-Aufrufe</button><div class="ng">Service & Aufträge</div><button data-v="termine"><span class="ni">📅</span>Termine</button><button data-v="field"><span class="ni">✅</span>Maintenance & Actions</button><button data-v="market"><span class="ni">🤝</span>Auftragsbörse</button><button data-v="park"><span class="ni">🅿️</span>Parken & Laden</button><div class="ng">Kontakte</div><button data-v="customers"><span class="ni">👥</span>Kontakte</button><div class="ng">System</div><button data-v="sim"><span class="ni">🧪</span>Simulation</button><button data-v="settings"><span class="ni">⚙️</span>Einstellungen</button></nav>
+<nav id="nav" class="hidden" aria-label="Hauptmenü"><div class="nhead"><svg class="brand-bolt" viewBox="190 90 800 1000"><polygon points="699,118 262,679 556,679 479,1062 916,501 622,501" fill="#F08C00"/></svg><b id="brandNav">HAPPY CHARGING</b><button class="nclose" id="navX" aria-label="Menü schließen">✕</button></div><button class="on" data-v="overview"><span class="ni">📊</span>Übersicht</button><div class="ng">Betrieb</div><button data-v="projects"><span class="ni">📍</span>Projekte</button><button data-v="incidents"><span class="ni">⚡</span>Störungen</button><button data-v="defects"><span class="ni">🛠️</span>Mängel</button><button data-v="tickets"><span class="ni">📱</span>QR-Code-Aufrufe</button><div class="ng">Service & Aufträge</div><button data-v="termine"><span class="ni">📅</span>Termine</button><button data-v="field"><span class="ni">✅</span>Maintenance & Actions</button><button data-v="market"><span class="ni">🤝</span>Auftragsbörse</button><button data-v="park"><span class="ni">🅿️</span>Parken & Laden</button><div class="ng">Kontakte</div><button data-v="customers"><span class="ni">👥</span>Kontakte</button><div class="ng">System</div><button data-v="sim"><span class="ni">🧪</span>Simulation</button><button data-v="platform" class="hidden"><span class="ni">🏢</span>Plattform</button><button data-v="settings"><span class="ni">⚙️</span>Einstellungen</button></nav>
 <div class="wrap" id="main"></div>
 <div class="toast" id="toast"></div>
 
@@ -476,7 +476,7 @@ function navOpen(o){ $("#nav").classList.toggle("open",o); $("#navBg").classList
 $("#navBtn").onclick=()=>navOpen(true); $("#navX").onclick=()=>navOpen(false); $("#navBg").onclick=()=>navOpen(false);
 addEventListener("keydown",e=>{ if(e.key==="Escape"&&$("#nav").classList.contains("open")) navOpen(false); });
 function go(v){ const tp=document.querySelector(".tip"); if(tp) tp.classList.add("hidden"); document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===v)); navOpen(false);
-  { const on=document.querySelector("#nav button.on"); $("#curT").textContent=on?on.lastChild.textContent.trim():""; } scrollTo(0,0); ({overview:overviewView,search:searchView,projects:projectsView,incidents:incidentsView,customers:customersView,field:fieldView,defects:defectsView,termine:termineView,market:marketView,park:parkView,tickets:ticketsView,sim:simView,settings:settingsView})[v](); }
+  { const on=document.querySelector("#nav button.on"); $("#curT").textContent=on?on.lastChild.textContent.trim():""; } scrollTo(0,0); ({overview:overviewView,search:searchView,projects:projectsView,incidents:incidentsView,customers:customersView,field:fieldView,defects:defectsView,termine:termineView,market:marketView,park:parkView,tickets:ticketsView,sim:simView,settings:settingsView,platform:platformView})[v](); }
 
 /* ---------- Parken & Laden (Kennzeichen ↔ Ladevorgang, ohne Kameras) ---------- */
 const PAPI="https://xsyuhfleesstrchcwspg.supabase.co/functions/v1/charge-park";
@@ -571,18 +571,38 @@ function loginView(){
   if(vcode) return verifyView(vcode);
   const join=(location.hash.match(/join=([a-z0-9-]{2,31})/)||[])[1];
   if(join) return registerView(join);
+  if(/^#start\b/.test(location.hash)) return operatorSignupView();
   main.innerHTML=`<div class="card login"><h1>Anmelden</h1><p class="sub">Betreiber-Dashboard für Projekte, Charger und Ladepunkte.</p>
   <form id="lf"><label>E-Mail</label><input type="email" id="em" autocomplete="username" placeholder="name@firma.de" autofocus>
   <label style="margin-top:10px">Passwort</label><input type="password" id="pw" autocomplete="current-password">
   <button class="btn" style="width:100%;margin-top:12px">Anmelden</button></form>
   <div class="row" style="margin-top:10px;font-size:13px"><a href="#" id="fg">Passwort vergessen?</a><div class="sp"></div><a href="#" id="rg">Zugang beantragen</a></div>
-  <p class="muted" style="font-size:12px;margin:8px 0 0">Gemeinsamer Zugang: E-Mail leer lassen.</p></div>`;
+  <p class="muted" style="font-size:12px;margin:8px 0 0">Gemeinsamer Zugang: E-Mail leer lassen.</p>
+  <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:13.5px">Neu hier? <a href="#start" id="opS"><b>Als Betreiber kostenlos testen ›</b></a></div></div>`;
+  $("#opS").onclick=e=>{ e.preventDefault(); operatorSignupView(); };
   $("#rg").onclick=e=>{ e.preventDefault(); registerView(""); };
   $("#lf").onsubmit=async e=>{ e.preventDefault(); const em=$("#em").value.trim();
     try{ const r=await api("login",em?{email:em,password:$("#pw").value}:{password:$("#pw").value}); token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} start(); }
     catch(err){ toast(err.message,true); } };
   $("#fg").onclick=async e=>{ e.preventDefault(); const em=$("#em").value.trim()||prompt("E-Mail Ihres Kontos:"); if(!em) return;
     try{ await api("pw_reset_request",{email:em}); toast("Falls es ein Konto gibt, ist ein Link unterwegs (2 Std. gültig)."); }catch(err){ toast(err.message,true); } };
+}
+// Neue Betreiber registrieren sich selbst: nach E-Mail-Bestätigung sofort im Testmodus (Freischaltung durch die Plattform)
+function operatorSignupView(){
+  main.innerHTML=`<div class="card login"><h1>Betreiber-Dashboard testen</h1><p class="sub">Für Betreiber und Asset-Owner von Ladeinfrastruktur: QR-Support für Ihre Kunden, Störungsmanagement, Service-Einsätze und Auftragsbörse – in Ihrer eigenen Marke. Testmodus mit bis zu 3 Standorten, kostenlos.</p>
+  <form id="of"><label>Firma</label><input id="oC" autocomplete="organization" required>
+  <label style="margin-top:10px">Ihr Name</label><input id="oN" autocomplete="name" required>
+  <label style="margin-top:10px">E-Mail</label><input type="email" id="oE" autocomplete="username" required placeholder="name@firma.de">
+  <label style="margin-top:10px">Passwort (mind. 10 Zeichen)</label><input type="password" id="oP" autocomplete="new-password" required>
+  <label style="margin-top:10px">Kurz zu Ihnen <span class="muted">(optional)</span></label><input id="oM" maxlength="300" placeholder="z. B. Anzahl Standorte, Region">
+  <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-weight:400;font-size:13px"><input type="checkbox" id="oA" style="width:auto;margin-top:3px"> Ich akzeptiere die Nutzungsbedingungen und habe die Datenschutzhinweise gelesen.</label>
+  <button class="btn" style="width:100%;margin-top:12px">Kostenlos registrieren</button></form>
+  <a href="#" id="bk" style="display:inline-block;margin-top:10px;font-size:13px">‹ Zur Anmeldung</a></div>`;
+  $("#bk").onclick=e=>{ e.preventDefault(); history.replaceState(null,"",location.pathname); loginView(); };
+  $("#of").onsubmit=async e=>{ e.preventDefault();
+    try{ const r=await api("operator_signup",{company:$("#oC").value,name:$("#oN").value,email:$("#oE").value,password:$("#oP").value,note:$("#oM").value,accept:$("#oA").checked});
+      history.replaceState(null,"",location.pathname); main.innerHTML=`<div class="card login"><h1>📧 E-Mail bestätigen</h1><p class="sub">${esc(r.message)}</p></div>`; }
+    catch(err){ toast(err.message,true); } };
 }
 // Mitarbeiter beantragen selbst einen Zugang: Bestätigung per E-Mail, dann Freigabe durch einen Administrator
 async function registerView(tenant){
@@ -604,7 +624,7 @@ async function registerView(tenant){
 async function verifyView(code){
   main.innerHTML=`<div class="card login"><h1>E-Mail bestätigen</h1><p class="sub">Einen Moment …</p></div>`;
   try{ const r=await api("verify_email",{code}); history.replaceState(null,"",location.pathname);
-    if(r.approved&&r.token){ token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} toast("E-Mail bestätigt – willkommen ✓"); return start(); }
+    if(r.approved&&r.token){ token=r.token; try{ sessionStorage.setItem("hc_admin",token); }catch(e){} toast(r.trial?"Willkommen! Ihr Dashboard läuft im Testmodus – legen Sie Ihren ersten Standort an.":"E-Mail bestätigt – willkommen ✓"); return start(); }
     main.innerHTML=`<div class="card login"><h1>✅ E-Mail bestätigt</h1><p class="sub">${esc(r.message||"Ein Administrator prüft Ihren Zugang.")}</p><a href="#" id="bk">‹ Zur Anmeldung</a></div>`; }
   catch(err){ main.innerHTML=`<div class="card login"><h1>Link ungültig</h1><p class="sub">${esc(err.message)}</p><a href="#" id="bk">‹ Zur Anmeldung</a></div>`; history.replaceState(null,"",location.pathname); }
   $("#bk").onclick=e=>{ e.preventDefault(); loginView(); };
@@ -638,7 +658,9 @@ let ME={role:"admin"};
 async function loadMe(){ try{ ME=await api("me"); }catch(e){ ME={role:"admin"}; } if(ME.brand) applyBrand(ME.brand);
   const b=$("#meB"); b.textContent=(ME.user?(ME.user.name||ME.user.email):"Gemeinsamer Zugang")+" · "+(ME.role_label||ME.role); b.classList.remove("hidden");
   // Simulation nur für Administratoren; der Server prüft jede Aktion ohnehin selbst
-  const sb=document.querySelector('#nav button[data-v="sim"]'); if(sb) sb.classList.toggle("hidden",ME.role!=="admin"); }
+  const sb=document.querySelector('#nav button[data-v="sim"]'); if(sb) sb.classList.toggle("hidden",ME.role!=="admin");
+  const pb=document.querySelector('#nav button[data-v="platform"]'); if(pb) pb.classList.toggle("hidden",!ME.platform);
+  if(ME.tenant_status==="trial") b.textContent+=" · Testmodus"; }
 function start(){ loadMe(); $("#nav").classList.remove("hidden"); $("#navBtn").classList.remove("hidden"); document.body.classList.add("authed"); $("#gsF").classList.remove("hidden"); $("#logout").classList.remove("hidden"); $("#simTg").classList.remove("hidden"); simTgPaint(); go("overview"); }
 $("#gsF").onsubmit=e=>{ e.preventDefault(); SQ.q=$("#gs").value.trim(); if(SQ.q.length>=2) go("search"); };
 
@@ -2603,6 +2625,49 @@ async function loadOverview(){
   }catch(e){ box.innerHTML=`<div class="card muted">${esc(e.message)}</div>`; }
 }
 
+/* ---------- Plattform-Verwaltung (nur Administratoren von Happy Charging) ---------- */
+const PF_ST={trial:["amber","Testmodus"],active:["","aktiv"],suspended:["off","gesperrt"]};
+async function platformView(){
+  main.innerHTML=`<div class="row" style="margin-bottom:12px"><div><h1>Plattform · Betreiber</h1><p class="sub" style="margin:0">Betreiber anlegen, ersten Administrator einladen, freischalten oder sperren. Selbst registrierte Betreiber starten im Testmodus (max. 3 Standorte, nicht an der Börse).</p></div></div>
+  <div class="card" id="pfList"><span class="muted">Lade …</span></div>
+  <div class="card" style="margin-top:14px;max-width:820px"><h2>Neuen Betreiber anlegen</h2>
+    <form id="pfNew" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end">
+      <div><label>Kennung</label><input id="pfI" required placeholder="z. B. stadtwerke-x" pattern="[a-z0-9][a-z0-9-]{1,30}"></div>
+      <div><label>Name</label><input id="pfN" required placeholder="Stadtwerke X"></div>
+      <div><label>Status</label><select id="pfS"><option value="active">aktiv</option><option value="trial">Testmodus</option></select></div>
+      <div><label>Kontakt-E-Mail</label><input id="pfE" type="email" placeholder="optional"></div>
+      <div><label>Erster Administrator (E-Mail)</label><input id="pfA" type="email" placeholder="wird eingeladen"></div>
+      <div><label>Name des Administrators</label><input id="pfAN" placeholder="optional"></div>
+      <div><button class="btn">Anlegen</button></div></form>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">Die Kennung erscheint im Registrierungs-Link und lässt sich später nicht ändern.</p></div>`;
+  $("#pfNew").onsubmit=async e=>{ e.preventDefault(); const id=$("#pfI").value.trim().toLowerCase();
+    try{ const r=await api("pf_tenant_save",{tenant:{id,name:$("#pfN").value,status:$("#pfS").value,contact_email:$("#pfE").value}});
+      if(!r.created) toast("Kennung gab es schon – Angaben wurden aktualisiert",true);
+      if($("#pfA").value){ const iv=await api("pf_tenant_invite",{id,email:$("#pfA").value,name:$("#pfAN").value}); toast(iv.mailed?"Angelegt, Einladung verschickt ✓":"Angelegt – Einladung konnte nicht verschickt werden",!iv.mailed); }
+      else if(r.created) toast("Betreiber angelegt ✓");
+      $("#pfNew").reset(); pfLoad(); }catch(err){ toast(err.message,true); } };
+  pfLoad();
+}
+async function pfLoad(){ const box=$("#pfList"); if(!box) return; let L;
+  try{ L=(await api("pf_tenants")).tenants; }catch(e){ box.textContent=e.message; return; }
+  const when=x=>x?new Date(x).toLocaleDateString("de-DE"):"–";
+  box.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;font-size:13px"><thead><tr><th style="text-align:left">Betreiber</th><th style="text-align:left">Status</th><th style="text-align:left">Börse</th><th style="text-align:right">Standorte</th><th style="text-align:left">Administratoren</th><th style="text-align:left">Zuletzt aktiv</th><th></th></tr></thead><tbody>${L.map(t=>{ const [c,l]=t.unverified?["off","unbestätigt"]:PF_ST[t.status]||["off",t.status]; return `<tr data-id="${esc(t.id)}">
+    <td><b>${esc(t.name||t.id)}</b><br><span class="muted"><code>${esc(t.id)}</code>${t.signup_source==="self"?" · selbst registriert":""}${t.contact_email?" · "+esc(t.contact_email):""}</span>${t.notes?`<div class="muted" style="font-size:12px">„${esc(t.notes)}“</div>`:""}</td>
+    <td>${t.unverified||t.id==="hc"?`<span class="badge ${c}">${l}</span>`:`<select class="pf-st" style="min-width:120px">${Object.entries(PF_ST).map(([k,[,lb]])=>`<option value="${k}" ${k===t.status?"selected":""}>${lb}</option>`).join("")}</select>`}</td>
+    <td>${t.unverified?"–":`<label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" class="pf-mk" style="width:auto" ${t.market_mode==="connected"?"checked":""} ${t.status!=="active"?"disabled title='nur für aktive Betreiber'":""}> angeschlossen</label>`}</td>
+    <td style="text-align:right">${t.stations}</td>
+    <td>${(t.admins||[]).map(a=>esc(a.name||a.email)).join("<br>")||`<span class="muted">–</span>`}</td>
+    <td class="muted">${when(t.last_login_at)}</td>
+    <td style="white-space:nowrap">${t.unverified?`<button class="btn ghost sm pf-del">Löschen</button>`:`<button class="btn ghost sm pf-inv">Admin einladen</button>`}</td></tr>`; }).join("")}</tbody></table></div>`;
+  box.querySelectorAll("tr[data-id]").forEach(tr=>{ const t=L.find(x=>x.id===tr.dataset.id), q=c=>tr.querySelector(c);
+    const save=async(patch,msg)=>{ try{ await api("pf_tenant_save",{tenant:{id:t.id,name:t.name,status:t.status,market_mode:t.market_mode,notes:t.notes,...patch}}); toast(msg); pfLoad(); }catch(e){ toast(e.message,true); pfLoad(); } };
+    if(q(".pf-st")) q(".pf-st").onchange=e=>{ const v=e.target.value; if(v==="suspended"&&!confirm(`${t.name} sperren? Alle Sitzungen enden sofort, QR-Seiten und Börse zeigen den Betreiber nicht mehr.`)){ e.target.value=t.status; return; } save({status:v},({trial:"In den Testmodus gesetzt",active:"Freigeschaltet ✓",suspended:"Gesperrt"})[v]); };
+    if(q(".pf-mk")) q(".pf-mk").onchange=e=>save({market_mode:e.target.checked?"connected":"intern"},e.target.checked?"An die Börse angeschlossen ✓":"Nur intern");
+    if(q(".pf-inv")) q(".pf-inv").onclick=async()=>{ const email=prompt(`Administrator für ${t.name} einladen – E-Mail:`); if(!email) return; const name=prompt("Name (optional):")||"";
+      try{ const r=await api("pf_tenant_invite",{id:t.id,email,name}); toast(r.mailed?"Einladung verschickt ✓":"Angelegt – Mail konnte nicht verschickt werden",!r.mailed); pfLoad(); }catch(e){ toast(e.message,true); } };
+    if(q(".pf-del")) q(".pf-del").onclick=async()=>{ if(!confirm(`Unbestätigte Registrierung „${t.name}“ löschen?`)) return; try{ await api("pf_tenant_delete",{id:t.id}); toast("Gelöscht"); pfLoad(); }catch(e){ toast(e.message,true); } };
+  }); }
+
 /* ---------- Einstellungen: eigenes Konto, Benutzer, gemeinsames Passwort ---------- */
 const ROLE_HELP={admin:"alles, inkl. Benutzer, Standorte, Schlüssel und Einstellungen",dispo:"Tagesgeschäft: Störungen, Tickets, Kunden, Termine, Aufträge",viewer:"nur ansehen"};
 async function settingsView(){
@@ -2629,10 +2694,14 @@ async function settingsView(){
   <div class="card" style="max-width:460px;margin-top:14px"><h2>Gemeinsames Passwort</h2><p class="muted" style="margin:0 0 8px">Zugang ohne E-Mail mit Administrator-Rechten. Mit persönlichen Konten wird er nur noch als Notfall-Zugang gebraucht.</p>
     <label>Aktuelles Passwort</label><input type="password" id="o" autocomplete="current-password">
     <label style="margin-top:10px">Neues Passwort (mind. 10 Zeichen)</label><input type="password" id="n" autocomplete="new-password">
-    <button class="btn" style="margin-top:12px" id="sp">Speichern</button></div>`:""}`;
+    <button class="btn" style="margin-top:12px" id="sp">Speichern</button>
+    <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="slOn" style="width:auto" ${ME.shared_login_allowed!==false?"checked":""} ${ME.user?"":"disabled"}> Gemeinsamen Zugang erlauben</label>
+    <p class="muted" style="font-size:12px;margin:4px 0 0">${ME.user?"Abschalten beendet sofort alle Sitzungen mit dem gemeinsamen Passwort. Danach nur noch persönliche Konten.":"Zum Abschalten bitte mit Ihrem persönlichen Administrator-Konto anmelden (sonst sperren Sie sich aus)."}</p></div></div>`:""}`;
   if($("#mp")) $("#mp").onclick=async()=>{ try{ await api("me_password",{old:$("#mo").value,new:$("#mn").value}); toast("Passwort geändert ✓"); $("#mo").value=$("#mn").value=""; }catch(e){ toast(e.message,true); } };
   if(!isAdm) return;
   $("#sp").onclick=async()=>{ try{ await api("set_password",{old:$("#o").value,new:$("#n").value}); toast("Passwort geändert ✓"); $("#o").value=$("#n").value=""; }catch(e){ toast(e.message,true); } };
+  $("#slOn").onchange=async e=>{ const on=e.target.checked; if(!on&&!confirm("Gemeinsamen Zugang abschalten? Alle Sitzungen mit dem gemeinsamen Passwort enden sofort.")){ e.target.checked=true; return; }
+    try{ await api("shared_login_set",{enabled:on}); ME.shared_login_allowed=on; toast(on?"Gemeinsamer Zugang erlaubt":"Gemeinsamer Zugang abgeschaltet ✓"); }catch(err){ e.target.checked=!on; toast(err.message,true); } };
   $("#uNew").onsubmit=async e=>{ e.preventDefault(); try{ const r=await api("user_save",{user:{email:$("#uE").value,name:$("#uN").value,role:$("#uR").value}}); toast(r.mailed?"Einladung verschickt ✓":"Angelegt – Mail konnte nicht verschickt werden, bitte „Einladung erneut“",!r.mailed); $("#uE").value=$("#uN").value=""; usersLoad(roles); }catch(err){ toast(err.message,true); } };
   usersLoad(roles); signupLoad(); brandLoad();
 }
@@ -2696,7 +2765,7 @@ async function usersLoad(roles){ const box=$("#uList"); if(!box) return; let L;
     if(q(".u-del")) q(".u-del").onclick=async()=>{ if(!confirm(`Konto ${u.email} endgültig löschen?`)) return; try{ await api("user_delete",{id:u.id}); toast("Gelöscht"); usersLoad(roles); }catch(e){ toast(e.message,true); } };
   }); }
 
-if(token && !/(setpw|verify|join)=/.test(location.hash)) start(); else loginView();
+if(token && !/(setpw|verify|join)=|^#start\b/.test(location.hash)) start(); else loginView();
 
 /* Passwortfelder: Auge zum Ein-/Ausblenden */
 function eyeify(root){ (root||document).querySelectorAll('input[type="password"]:not([data-eye])').forEach(inp=>{ inp.dataset.eye="1";

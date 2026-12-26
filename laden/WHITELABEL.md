@@ -10,7 +10,7 @@ Plattform-Betreiber an (kein Self-Signup).
 | 2 | Server-Funktionen lesbar ins Repo, Tests, jede Abfrage nach `tenant_id`; Mandant im Token; RPCs mit Mandant | ✅ fertig (25.12.2026): Datenbank-Funktionen ✅ · `charge-admin` ✅ (v14) · `charge-support` ✅ (v15) · `charge-field` ✅ (v19, 25.12.2026) · `charge-market` ✅ (v9, 25.12.2026) · `charge-sim` ✅ (v2) · `charge-park` ✅ (v3, 25.12.2026) · globale Eindeutigkeit abgelöst + PINs plattformweit eindeutig ✅ |
 | 3 | Benutzerkonten je Mandant (E-Mail + Passwort, Rollen Admin / Disposition / Lesen) statt eines Admin-Passworts | ✅ live inkl. Zugang beantragen (25.12.2026: charge-admin v16, -field v21, -market v11, -park v5, -sim v4) – Details unten |
 | 4 | Branding je Mandant aus `charge_tenants.brand` (Name, Logo, Farben, Mail-Absender, Domain) in Kunden-App, Dashboard, Service-App, Auftragsbörse | ✅ live (26.12.2026: charge-admin v17, -field v22, -market v12) – Details unten |
-| 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | offen |
+| 5 | Plattform-Verwaltung: Mandant anlegen, Branding, ersten Admin einladen, sperren | ✅ im Repo + getestet (Auslieferung nach Freigabe) – Details unten |
 
 ## Auftragsbörse: ein gemeinsamer Marktplatz (Entscheidung 25.12.2026)
 Zielbild: eine große Bidding-Plattform, an die Betreiber und Asset-Owner sich anschließen
@@ -74,3 +74,13 @@ Projekt-ID, Katalog) bleiben, bis alle Funktionen umgestellt sind.
 - Pflege: Dashboard › Einstellungen › Branding (nur Administratoren), mit Live-Vorschau. Die Hotline wird zusätzlich als Einstellung `HOTLINE` gespeichert (Kunden-Mails, KI-Chat).
 - Anzeige: Kunden-App (Marke aus der Station), Service-App (Station bzw. Anmeldung), Dashboard (eigener Betreiber), E-Mails. Die Apps prüfen die Werte vor der Anzeige nochmals.
 - Auftragsbörse: bleibt Plattform-Marke, zeigt je Auftrag den Auftraggeber.
+
+## Plattform-Verwaltung (Schritt 5)
+- Migration `20261226d`: `charge_tenants.status` (trial / active / suspended), `shared_login`, `contact_email`, `notes`, `signup_source` (platform / self). `active` bleibt die überall geprüfte Freigabe (= nicht gesperrt).
+- **Plattform-Admins** = Administratoren von Happy Charging (Mandant hc). Dashboard › Plattform: alle Betreiber mit Status, Standorten, Administratoren, letzter Aktivität;
+  anlegen (Kennung, Name, Status), ersten Administrator einladen, Status umschalten, an die Börse anschließen (nur aktive Betreiber), unbestätigte Registrierungen löschen. Aktive Betreiber werden gesperrt, nie gelöscht.
+- **Sperre wirkt sofort:** Jede Anfrage prüft den Betreiber (`_shared/admin-auth.ts`), laufende Sitzungen enden; QR-Seiten und Börse blenden ihn aus.
+- **Selbst-Registrierung neuer Betreiber** (Dashboard › „Als Betreiber kostenlos testen“, `#start`): Firma + Konto → Bestätigungsmail → sofort nutzbar im **Testmodus** (max. 3 Standorte, Börse nur intern, kein gemeinsamer Zugang). Plattform-Admins werden benachrichtigt und schalten frei.
+- **Gemeinsames Passwort je Betreiber abschaltbar** (Einstellungen, nur mit persönlichem Administrator-Konto); laufende Sitzungen damit enden sofort. Die Simulation nutzt einen eigenen internen Zugang (Token-Kennzeichen `s`).
+- Neue Betreiber (angelegt oder selbst registriert) starten ohne gemeinsames Passwort – nur persönliche Konten.
+- UI-Tests: Kunden-App, Service-App, Auftragsbörse und Dashboard laufen jetzt im Playwright-Test mit (Skriptfehler, Einstieg, Marke, Plattform-/Einstellungsseiten).
